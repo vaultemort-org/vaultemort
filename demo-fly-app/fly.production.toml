@@ -1,0 +1,33 @@
+app = "vaultemort"
+primary_region = "nrt"
+kill_signal = "SIGTERM"
+kill_timeout = 40
+
+[build]
+  dockerfile = "fly.Dockerfile"
+  ignorefile = "fly.dockerignore"
+
+[processes]
+  app = "./production-server-scripts/app-entry.sh"
+  state = "./production-server-scripts/app-entry-state.sh"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"
+
+[mounts]
+  processes = ["state"]
+  source = "persistent_volume"
+  destination = "/var/lib/vaultemort"
+
+[http_service]
+  processes = ["app"]
+  internal_port = 8000
+  force_https = true
+  auto_stop_machines = "off"
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/health"
+    interval = "15s"
+    timeout = "2s"

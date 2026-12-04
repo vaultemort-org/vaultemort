@@ -1,0 +1,5 @@
+**
+!vaultemort.sh
+!demo-fly-app/fly.Dockerfile
+!demo-fly-app/production-server-scripts/
+!demo-fly-app/public/
