@@ -37,9 +37,11 @@ main() {
     help) help ;;
     generate-member-id) generate_member_id "$@" ;;
     generate-admin-id) generate_admin_id "$@" ;;
-    add-member|remove-member) change_member "$command" "$@" ;;
+    add-member) add_member "$@" ;;
+    remove-member) remove_member "$@" ;;
     members) list_members ;;
-    add-admin|remove-admin) change_admin "$command" "$@" ;;
+    add-admin) add_admin "$@" ;;
+    remove-admin) remove_admin "$@" ;;
     admins) list_admins ;;
     publish) publish "$@" ;;
     delete) delete_secret "$@" ;;
@@ -187,26 +189,37 @@ generate_member_id() {
   if [[ ${VAULTEMORT_TOKEN:-} =~ $TOKEN_PATTERN ]]; then echo "token (VAULTEMORT_TOKEN): ${VAULTEMORT_TOKEN%.*}.$private_key"; fi
 
   # 4. register optional membership
-  if [[ -n $path ]]; then change_member add-member "$path" "$public_key"; fi
+  if [[ -n $path ]]; then add_member "$path" "$public_key"; fi
 }
 
-change_member() {
-  # Add or remove a member's access to every secret under a path.
+add_member() {
+  # Let a member read every secret under a path.
   # 1. validate path and key
-  # 2. choose membership value
-  # 3. save membership
+  # 2. save membership
 
-  local action=$1 path=${2%/} key=$3 value=''
+  local path=${1%/} member_key=$2
 
   # 1. validate path and key
-  [[ $2 == */ && $path =~ ^(/$SEGMENT)*$ ]] || _die 'invalid member path'
-  _validate_age_key "$key" 'invalid member public key'
+  _validate_member_path "$1"
+  _validate_age_key "$member_key" 'invalid member public key'
 
-  # 2. choose membership value
-  if [[ $action == "add-member" ]]; then value=$key; fi
+  # 2. save membership
+  _save_record "/keys$path/$member_key" <<< "$member_key"
+}
 
-  # 3. save membership
-  _save_record "/keys$path/$key" <<< "$value"
+remove_member() {
+  # Revoke a member's access under a path.
+  # 1. validate path and key
+  # 2. remove membership
+
+  local path=${1%/} member_key=$2
+
+  # 1. validate path and key
+  _validate_member_path "$1"
+  _validate_age_key "$member_key" 'invalid member public key'
+
+  # 2. remove membership
+  _save_record "/keys$path/$member_key" </dev/null
 }
 
 list_members() {
@@ -225,6 +238,14 @@ list_members() {
     # 2. print path and key
     echo "${path%/*}/ $key"
   done < "$DIR/vault"
+}
+
+_validate_member_path() {
+  # Accept / or whole segments ending with a slash, such as /app/web/.
+
+  local path=${1%/}
+
+  if [[ $1 != */ || ! $path =~ ^(/$SEGMENT)*$ ]]; then _die 'invalid member path'; fi
 }
 
 _validate_age_key() {
@@ -265,38 +286,54 @@ generate_admin_id() {
   echo "ssh private key (VAULTEMORT_SIGNING_SSH_PK_PATH): $key_file"
 
   # 5. add admin
-  change_admin add-admin "$ssh_key" "$age_key"
+  add_admin "$ssh_key" "$age_key"
 }
 
-change_admin() {
-  # Add or remove an admin; only a root signature over the admin list is accepted.
+add_admin() {
+  # Let an SSH key sign vaults and its age key read every secret; only a root can sign the admin list.
   # 1. validate keys
-  # 2. choose admin value
+  # 2. remember the age key being replaced
   # 3. save admin
-  # 4. update / membership
+  # 4. move / membership to the new age key
 
-  local action=$1 key=$2 age_key=${3:-} value='' previous_age_key=''
+  local ssh_key=$1 age_key=${2:-} replaced_age_key
 
   # 1. validate keys
-  [[ $key =~ ^$SSH_KEY$ ]] || _die 'invalid admin public key'
-  if [[ $action == "add-admin" ]]; then _validate_age_key "$age_key" 'invalid admin age public key'; fi
+  [[ $ssh_key =~ ^$SSH_KEY$ ]] || _die 'invalid admin public key'
+  _validate_age_key "$age_key" 'invalid admin age public key'
 
-  # 2. choose admin value
-  if [[ $action == "add-admin" ]]; then value=$age_key; fi
-  if [[ -f $DIR/vault ]]; then
-    previous_age_key=$(awk -v path="/admins/$key" '$1 == path { print $2 }' "$DIR/vault")
-  fi
+  # 2. remember the age key being replaced
+  replaced_age_key=$(_admin_age_key "$ssh_key")
 
   # 3. save admin
-  _save_record "/admins/$key" <<< "$value"
+  _save_record "/admins/$ssh_key" <<< "$age_key"
 
-  # 4. update / membership
-  if [[ -n $previous_age_key && $previous_age_key != "$value" ]]; then
-    if ! list_admins | awk '{ print $2 }' | grep -qxF "$previous_age_key"; then
-      change_member remove-member / "$previous_age_key"
-    fi
-  fi
-  if [[ -n $value ]]; then change_member add-member / "$value"; fi
+  # 4. move / membership to the new age key
+  if [[ $replaced_age_key == "$age_key" ]]; then return; fi
+  _remove_root_membership_unless_admin "$replaced_age_key"
+  add_member / "$age_key"
+}
+
+remove_admin() {
+  # Revoke an admin's signing and read-all access; only a root can sign the admin list.
+  # 1. validate key
+  # 2. remember the admin's age key
+  # 3. remove admin
+  # 4. drop / membership of its age key
+
+  local ssh_key=$1 age_key
+
+  # 1. validate key
+  [[ $ssh_key =~ ^$SSH_KEY$ ]] || _die 'invalid admin public key'
+
+  # 2. remember the admin's age key
+  age_key=$(_admin_age_key "$ssh_key")
+
+  # 3. remove admin
+  _save_record "/admins/$ssh_key" </dev/null
+
+  # 4. drop / membership of its age key
+  _remove_root_membership_unless_admin "$age_key"
 }
 
 list_admins() {
@@ -307,6 +344,23 @@ list_admins() {
   while read -r record key; do
     if [[ $record == "/admins/"* ]]; then echo "${record#/admins/} $key"; fi
   done < "$DIR/vault"
+}
+
+_admin_age_key() {
+  # Print the age key recorded for an admin SSH key, if any.
+
+  if [[ -f $DIR/vault ]]; then awk -v path="/admins/$1" '$1 == path { print $2 }' "$DIR/vault"; fi
+}
+
+_remove_root_membership_unless_admin() {
+  # Drop an age key's / membership unless another admin still uses it; admins may share an age key.
+
+  local age_key=$1 still_used
+
+  [[ -n $age_key ]] || return 0
+
+  still_used=$(list_admins | awk -v key="$age_key" '$2 == key')
+  if [[ -z $still_used ]]; then remove_member / "$age_key"; fi
 }
 
 ###############################
