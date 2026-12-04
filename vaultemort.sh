@@ -55,7 +55,6 @@ main() {
 
 help() {
   # Print command usage and examples.
-
   cat <<'HELP'
 Usage: vaultemort [--dir <DIR>] <COMMAND>
 
@@ -158,7 +157,6 @@ HELP
 
 _die() {
   # Report an error and exit with failure.
-
   echo "[vaultemort] $*" >&2
   exit 1
 }
@@ -172,7 +170,6 @@ generate_member_id() {
   # 2. generate age keys
   # 3. print identity
   # 4. register optional membership
-
   local path=${2:-} private_key public_key is_valid_usage=false
 
   # 1. validate options
@@ -197,7 +194,6 @@ add_member() {
   # Let a member read every secret under a path.
   # 1. validate path and key
   # 2. save membership
-
   local path=${1%/} member_key=$2
 
   # 1. validate path and key
@@ -212,7 +208,6 @@ remove_member() {
   # Revoke a member's access under a path.
   # 1. validate path and key
   # 2. remove membership
-
   local path=${1%/} member_key=$2
 
   # 1. validate path and key
@@ -227,7 +222,6 @@ list_members() {
   # Print every member path and its member keys.
   # 1. find member records
   # 2. print path and key
-
   local record key path
 
   # 1. find member records
@@ -243,15 +237,12 @@ list_members() {
 
 _is_member_path() {
   # Succeed for / or whole segments ending with a slash, such as /app/web/.
-
   local path=${1%/}
-
   [[ $1 == */ && $path =~ ^(/$SEGMENT)*$ ]]
 }
 
 _is_age_public_key() {
   # Succeed when age can encrypt to the key.
-
   [[ $1 =~ ^age1[a-z0-9]+$ ]] && age -r "$1" </dev/null >/dev/null 2>&1
 }
 
@@ -265,12 +256,12 @@ generate_admin_id() {
   # 3. generate and print age identity
   # 4. print SSH key
   # 5. add admin
-
   local key_file=${1:-} identity age_key ssh_key is_single_key_file=false is_key_file_taken=false
 
   # 1. validate options
   if [[ $# == 1 && -n $key_file && $key_file != -* ]]; then is_single_key_file=true; fi
   [[ $is_single_key_file == true ]] || _die 'expected <SSH_KEY_FILE>'
+
   key_file=$(realpath -m "$key_file")
   if [[ -e $key_file || -e $key_file.pub ]]; then is_key_file_taken=true; fi
   if [[ $is_key_file_taken == true ]]; then _die "refusing to overwrite $key_file"; fi
@@ -298,7 +289,6 @@ add_admin() {
   # 2. remember the age key being replaced
   # 3. save admin
   # 4. move / membership to the new age key
-
   local ssh_key=$1 age_key=${2:-} replaced_age_key is_same_age_key=false
 
   # 1. validate keys
@@ -324,7 +314,6 @@ remove_admin() {
   # 2. remember the admin's age key
   # 3. remove admin
   # 4. drop / membership of its age key
-
   local ssh_key=$1 age_key
 
   # 1. validate key
@@ -342,7 +331,6 @@ remove_admin() {
 
 list_admins() {
   # Print the admin SSH keys allowed to sign vaults besides the roots, with the age keys that read every secret.
-
   local record key
 
   while read -r record key; do
@@ -352,19 +340,16 @@ list_admins() {
 
 _is_ssh_public_key() {
   # Succeed for an SSH ed25519 public key body.
-
   [[ $1 =~ ^$SSH_KEY$ ]]
 }
 
 _admin_age_key() {
   # Print the age key recorded for an admin SSH key, if any.
-
   if [[ -f $DIR/vault ]]; then awk -v path="/admins/$1" '$1 == path { print $2 }' "$DIR/vault"; fi
 }
 
 _remove_root_membership_unless_admin() {
   # Drop an age key's / membership unless another admin still uses it; admins may share an age key.
-
   local age_key=$1 still_used
 
   [[ -n $age_key ]] || return 0
@@ -381,7 +366,6 @@ publish() {
   # 1. validate secret path
   # 2. read and encrypt value
   # 3. save secret
-
   local path=$1 readers ciphertext
 
   # 1. validate secret path
@@ -400,7 +384,6 @@ delete_secret() {
   # Remove a secret and publish the updated vault.
   # 1. validate secret path
   # 2. remove secret record
-
   local path=$1
 
   # 1. validate secret path
@@ -416,7 +399,6 @@ get() {
   # 2. find secret record
   # 3. decrypt stored value
   # 4. report missing secret
-
   local path=$1 record ciphertext
 
   # 1. validate secret path
@@ -440,7 +422,6 @@ _readers_of() {
   # Print the age keys of members whose paths contain the secret.
   # 1. skip a missing vault
   # 2. select members
-
   local secret_folder=${1%/*} records=$2 record key member_path
 
   # 1. skip a missing vault
@@ -457,13 +438,11 @@ _readers_of() {
 
 _is_secret_path() {
   # Succeed for /FOLDER/.../NAME, where NAME is a valid environment variable name.
-
   [[ $1 =~ $SECRET_PATH_PATTERN ]]
 }
 
 _encrypt_for() {
   # Encrypt stdin for the given age keys and write it base64 encoded.
-
   local recipients=() key
 
   while read -r key; do recipients+=(--recipient "$key"); done < <(printf '%s\n' "$@" | sort -u)
@@ -472,7 +451,6 @@ _encrypt_for() {
 
 _own_age_key() {
   # Print the age public key of this machine's identity.
-
   age-keygen -y <<< "AGE-SECRET-KEY-${VAULTEMORT_TOKEN##*.}"
 }
 
@@ -481,7 +459,6 @@ _read_value_to_publish() {
   # 1. choose terminal or stdin
   # 2. read hidden terminal value
   # 3. pass piped bytes unchanged
-
   local value is_terminal_input=false
 
   # 1. choose terminal or stdin
@@ -502,7 +479,6 @@ _read_value_to_publish() {
 
 _decrypt_secret() {
   # Decrypt an encoded secret with this machine's age identity.
-
   base64 -d <<< "$1" | age --decrypt --identity <(echo "AGE-SECRET-KEY-${VAULTEMORT_TOKEN##*.}")
 }
 
@@ -514,7 +490,6 @@ agent() {
   # 1. build handler command
   # 2. start Serf
   # 3. forward shutdown and wait
-
   local handler serf_pid
 
   # 1. build handler command
@@ -531,7 +506,6 @@ agent() {
 
 handle() {
   # Dispatch a Serf event to its Vaultemort handler.
-
   case ${SERF_EVENT:-} in
     member-join) _handle_join ;;
     user) _handle_vault_event "$(cat)" ;;
@@ -542,7 +516,6 @@ _handle_join() {
   # Request or offer a vault when cluster membership grows.
   # 1. request vault on own join
   # 2. offer vault to joining peers
-
   local member is_own_join
 
   # 1. request vault on own join
@@ -566,7 +539,6 @@ _handle_vault_event() {
   # 1. answer vault requests
   # 2. prepare replica directory
   # 3. serialize background downloads with the receive lock
-
   local payload=$1 is_vault_request=false
 
   # 1. answer vault requests
@@ -599,7 +571,6 @@ run() {
   # 4. load changed vault
   # 5. restart on changed values
   # 6. wait before next check
-
   local prefix=/secrets${1%/} command=$2 version loaded='' active='' environment=()
   local is_app_stopped is_app_started is_environment_changed is_vault_changed
   child=''
@@ -650,7 +621,6 @@ run() {
       fi
 
       _stop_app
-
       _start_app "$command"
       child=$!
     fi
@@ -666,7 +636,6 @@ _load_environment() {
   # 2. select matching records
   # 3. skip unreadable secrets
   # 4. collect variable assignments
-
   local prefix=$1 record ciphertext value
 
   # 1. reset environment
@@ -729,14 +698,12 @@ _stop_app() {
 ###############################
 _lock_vault() {
   # Keep the descriptor in the caller's vault_lock variable; exiting its subshell also releases the lock.
-
   exec {vault_lock}> "$DIR/.vault.lock"
   flock "$vault_lock"
 }
 
 _unlock_vault() {
   # Release before spawning transfers, so background processes cannot keep the lock alive.
-
   flock -u "$vault_lock"
   exec {vault_lock}>&-
 }
@@ -755,7 +722,6 @@ _save_record() (
   # 10. assemble and verify vault
   # 11. install vault
   # 12. release lock before announcing vault
-
   local path=$1 value admins_version=0 previous=0 admins_signature='' version roots own_key
   local is_access_change=false is_root_signer=false is_root_member=false
   local vault_lock
@@ -842,7 +808,6 @@ _reencrypt_secrets() {
   # 2. re-encrypt readable secrets
   # 3. keep secrets this signer cannot read
   # 4. write records
-
   local records=$1 record value readers ciphertext lines=() index
 
   # 1. read each record
@@ -872,7 +837,6 @@ _reencrypt_secrets() {
 
 _public_key_body() {
   # Print the SSH public key body of a private key, or of a public key used with ssh-agent.
-
   local type body is_public_key_file=false
 
   read -r type body _ < "$1"
@@ -887,7 +851,6 @@ _public_key_body() {
 
 _contains() {
   # Succeed when the first argument equals any of the others.
-
   local needle=$1 item
   shift
 
@@ -904,7 +867,6 @@ _verify_vault() {
   # 3. verify root signature over admins version and admins
   # 4. trust listed admins
   # 5. verify root or admin signature over admins version, version and records
-
   local file=$1 admins_version version admins_signature vault_signature roots record key
 
   # 1. validate identity token
@@ -938,13 +900,11 @@ _verify_vault() {
 
 _is_valid_token() {
   # Succeed when VAULTEMORT_TOKEN holds root SSH key bodies and an age private key.
-
   [[ ${VAULTEMORT_TOKEN:-} =~ $TOKEN_PATTERN ]]
 }
 
 _is_within() {
   # Succeed when a path equals a prefix or lies below it by whole segments.
-
   local path=$1 prefix=$2
 
   [[ $path == "$prefix" || $path == "$prefix"/* ]]
@@ -954,7 +914,6 @@ _is_newer_vault() {
   # Succeed when the first vault outranks the second: a newer admin list wins, then a newer version.
   # 1. read both headers
   # 2. compare admins versions, then versions
-
   local received_admins_version received installed_admins_version=0 installed=0
 
   # 1. read both headers
@@ -968,31 +927,26 @@ _is_newer_vault() {
 
 _is_member_record() {
   # Succeed for a /keys/PATH/AGE_KEY membership record.
-
   [[ $1 == "/keys/"* ]]
 }
 
 _is_admin_record() {
   # Succeed for an /admins/SSH_KEY admin record.
-
   [[ $1 == "/admins/"* ]]
 }
 
 _is_secret_record() {
   # Succeed for a /secrets/PATH/NAME secret record.
-
   [[ $1 == "/secrets/"* ]]
 }
 
 _is_running() {
   # Succeed while a process, or a process group given as -PGID, still exists.
-
   kill -0 -- "$1" 2>/dev/null
 }
 
 _is_serf_running() {
   # Succeed when a Serf agent answers on SERF_RPC_ADDR.
-
   serf members >/dev/null 2>&1
 }
 
@@ -1001,7 +955,6 @@ _broadcast_vault() {
   # 1. check vault and Serf
   # 2. pin shared vault file
   # 3. serve in background
-
   local share
 
   # 1. check vault and Serf
@@ -1022,7 +975,6 @@ _serve_vault() (
   # 1. prepare cleanup
   # 2. bind to this node's Serf address
   # 3. serve vault and announce ticket
-
   local bind=()
   share=$1
 
@@ -1042,7 +994,6 @@ _sendme_bind_flags() {
   # 1. find own Serf name
   # 2. find own Serf address
   # 3. print IPv6 or IPv4 bind flag
-
   local name address
 
   # 1. find own Serf name
@@ -1064,7 +1015,6 @@ _announce_ticket() {
   # Broadcast receive tickets found in sendme output.
   # 1. read sendme output
   # 2. broadcast receive ticket
-
   local program action ticket is_ticket_line
 
   # 1. read sendme output
@@ -1088,7 +1038,6 @@ _receive_vault() (
   # 3. lock vault updates after the download
   # 4. compare signed admins versions, then versions
   # 5. install newer vault; the lock is released when this subshell exits
-
   local ticket=$1 received vault_lock
 
   # 1. prepare download directory
