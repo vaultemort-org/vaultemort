@@ -30,7 +30,7 @@ main() {
 
   # 2. select command
   command=${1:-help}
-  if (( $# )); then shift; fi
+  if [[ $# -gt 0 ]]; then shift; fi
 
   # 3. dispatch command
   case $command in
@@ -177,7 +177,7 @@ generate_member_id() {
 
   # 1. validate options
   if [[ $# == 0 || ( $# == 2 && $1 == "--add-to" ) ]]; then is_valid_usage=true; fi
-  $is_valid_usage || _die 'expected [--add-to <PATH>]'
+  [[ $is_valid_usage == true ]] || _die 'expected [--add-to <PATH>]'
 
   # 2. generate age keys
   private_key=$(age-keygen 2>/dev/null | grep '^AGE-SECRET-KEY-')
@@ -270,10 +270,10 @@ generate_admin_id() {
 
   # 1. validate options
   if [[ $# == 1 && -n $key_file && $key_file != -* ]]; then is_single_key_file=true; fi
-  $is_single_key_file || _die 'expected <SSH_KEY_FILE>'
+  [[ $is_single_key_file == true ]] || _die 'expected <SSH_KEY_FILE>'
   key_file=$(realpath -m "$key_file")
   if [[ -e $key_file || -e $key_file.pub ]]; then is_key_file_taken=true; fi
-  if $is_key_file_taken; then _die "refusing to overwrite $key_file"; fi
+  if [[ $is_key_file_taken == true ]]; then _die "refusing to overwrite $key_file"; fi
 
   # 2. generate SSH key
   ssh-keygen -q -t ed25519 -N '' -C vaultemort-admin -f "$key_file"
@@ -313,7 +313,7 @@ add_admin() {
 
   # 4. move / membership to the new age key
   if [[ $replaced_age_key == "$age_key" ]]; then is_same_age_key=true; fi
-  if $is_same_age_key; then return; fi
+  if [[ $is_same_age_key == true ]]; then return; fi
   _remove_root_membership_unless_admin "$replaced_age_key"
   add_member / "$age_key"
 }
@@ -487,7 +487,7 @@ _read_value_to_publish() {
   # 1. choose terminal or stdin
   if [[ -t 0 ]]; then is_terminal_input=true; fi
 
-  if $is_terminal_input; then
+  if [[ $is_terminal_input == true ]]; then
 
     # 2. read hidden terminal value
     IFS= read -rs -p 'Secret value: ' value || return 1
@@ -550,7 +550,7 @@ _handle_join() {
     is_own_join=false
     if [[ $member == "$SERF_SELF_NAME" ]]; then is_own_join=true; fi
 
-    if $is_own_join; then
+    if [[ $is_own_join == true ]]; then
       serf event -coalesce=false vaultemort request >/dev/null
       echo "[vaultemort] requesting vault from peers" >&2
       return
@@ -572,7 +572,7 @@ _handle_vault_event() {
   # 1. answer vault requests
   if [[ $payload == "request" ]]; then is_vault_request=true; fi
 
-  if $is_vault_request; then
+  if [[ $is_vault_request == true ]]; then
     _broadcast_vault
     return
   fi
@@ -619,7 +619,7 @@ run() {
     is_app_stopped=false
     if [[ -n $child ]] && ! _is_running "$child"; then is_app_stopped=true; fi
 
-    if $is_app_stopped; then
+    if [[ $is_app_stopped == true ]]; then
       wait "$child"
       return
     fi
@@ -630,7 +630,7 @@ run() {
     is_vault_changed=false
     if [[ $version != "$loaded" ]]; then is_vault_changed=true; fi
 
-    if $is_vault_changed; then
+    if [[ $is_vault_changed == true ]]; then
       loaded=$version
       _load_environment "$prefix"
     fi
@@ -640,10 +640,10 @@ run() {
     if [[ -n $child ]]; then is_app_started=true; fi
     if [[ ${environment[*]} != "$active" ]]; then is_environment_changed=true; fi
 
-    if ! $is_app_started || $is_environment_changed; then
+    if [[ $is_app_started != true || $is_environment_changed == true ]]; then
       active=${environment[*]}
 
-      if $is_app_started; then
+      if [[ $is_app_started == true ]]; then
         echo "[vaultemort] restarting app; readable secrets changed (vault $version)" >&2
       else
         echo "[vaultemort] starting app (vault $version)" >&2
@@ -690,7 +690,7 @@ _start_app() {
   # 2. start app in background
 
   # 1. export readable secrets
-  if (( ${#environment[@]} )); then local -x "${environment[@]}"; fi
+  if [[ ${#environment[@]} -gt 0 ]]; then local -x "${environment[@]}"; fi
 
   # 2. start app in background
   /bin/sh -c "$1" &
@@ -794,23 +794,23 @@ _save_record() (
   if _contains "$(_public_key_body "$signing_key")" "${roots[@]}"; then is_root_signer=true; fi
   if grep -q "^/keys/$own_key " records; then is_root_member=true; fi
 
-  if $is_root_signer && ! $is_root_member; then
+  if [[ $is_root_signer == true && $is_root_member != true ]]; then
     echo "/keys/$own_key $own_key" >> records
     is_access_change=true
   fi
   sort -o records records
 
   # 6. re-encrypt secrets when their readers changed
-  if $is_access_change; then _reencrypt_secrets records; fi
+  if [[ $is_access_change == true ]]; then _reencrypt_secrets records; fi
 
   # 7. advance version
   version=$(date +%s%N)
-  if (( version <= previous )); then version=$((previous + 1)); fi
+  if [[ $version -le $previous ]]; then version=$((previous + 1)); fi
 
   # 8. re-sign the admin list when the signer is a root
   if _is_admin_record "$path"; then admins_version=$version; fi
 
-  if $is_root_signer; then
+  if [[ $is_root_signer == true ]]; then
     echo "$admins_version" > admins-data
     awk '$1 ~ "^/admins/"' records >> admins-data
     ssh-keygen -Y sign -q -n vaultemort-admins -f "$signing_key" < admins-data > admins.sig
@@ -867,7 +867,7 @@ _reencrypt_secrets() {
   done
 
   # 4. write records
-  if (( ${#lines[@]} )); then printf '%s\n' "${lines[@]}" > "$records"; fi
+  if [[ ${#lines[@]} -gt 0 ]]; then printf '%s\n' "${lines[@]}" > "$records"; fi
 }
 
 _public_key_body() {
@@ -878,7 +878,7 @@ _public_key_body() {
   read -r type body _ < "$1"
   if [[ $type == "ssh-ed25519" ]]; then is_public_key_file=true; fi
 
-  if $is_public_key_file; then
+  if [[ $is_public_key_file == true ]]; then
     echo "$body"
   else
     ssh-keygen -y -f "$1" | cut -d' ' -f2
@@ -962,8 +962,8 @@ _is_newer_vault() {
   if [[ -f $2 ]]; then read -r installed_admins_version installed _ < "$2"; fi
 
   # 2. compare admins versions, then versions
-  (( received_admins_version > installed_admins_version )) && return 0
-  (( received_admins_version == installed_admins_version && received > installed ))
+  [[ $received_admins_version -gt $installed_admins_version ]] && return 0
+  [[ $received_admins_version -eq $installed_admins_version && $received -gt $installed ]]
 }
 
 _is_member_record() {
@@ -1072,7 +1072,7 @@ _announce_ticket() {
     is_ticket_line=false
     if [[ $program == "sendme" && $action == "receive" ]]; then is_ticket_line=true; fi
 
-    if $is_ticket_line; then
+    if [[ $is_ticket_line == true ]]; then
 
       # 2. broadcast receive ticket
       serf event -coalesce=false vaultemort "$ticket"
