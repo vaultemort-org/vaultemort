@@ -2,7 +2,9 @@ name: tests
 
 on:
   push:
-    branches: [master]
+    branches: [master, rust-v2]
+  pull_request:
+    branches: [master, rust-v2]
 
 permissions:
   contents: read
@@ -10,8 +12,8 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
-      - name: Run Dockerized tests
+      - name: Check the Rust library and CLI
         run: ./test/run.sh
