@@ -1,40 +1,6 @@
-mod arguments;
-use arguments::{Cli, Command, Mode, ordered_operations};
-use clap::{CommandFactory, FromArgMatches};
-use std::{
-    env,
-    fmt::Display,
-    io::{self, Write},
-    process::ExitCode,
-};
-use tokio::signal::unix::{SignalKind, signal};
-use tokio_util::sync::CancellationToken;
-use vaultemort::{
-    Member, UsecaseError, identity,
-    usecases::{
-        add_admin::{self, add_admin_usecase},
-        add_member::{self, add_member_usecase},
-        delete_secret::{self, delete_secret_usecase},
-        generate_admin_id::{self, generate_admin_id_usecase},
-        generate_member_id::{self, generate_member_id_usecase},
-        get_secret::{self, get_secret_usecase},
-        list_admins::{self, list_admins_usecase},
-        list_members::{self, list_members_usecase},
-        publish_vault::{self, Operation, publish_vault_usecase},
-        remove_admin::{self, remove_admin_usecase},
-        remove_member::{self, remove_member_usecase},
-        run_application::{self, run_application_usecase},
-        start_agent::{self, AgentEvent, SyncMode, start_agent_usecase},
-        sync_vault::{self, sync_vault_usecase},
-    },
-};
+use super::*;
 
-const FAILED: u8 = 1;
-const INVALID_INPUT: i32 = 2;
-const STOPPED_BY_SIGNAL: i32 = 143;
-
-#[tokio::main]
-async fn main() -> ExitCode {
+pub(super) async fn run() -> ExitCode {
     let mut matches = Cli::command().get_matches();
     let operations = matches
         .subcommand_matches("publish")
@@ -44,7 +10,11 @@ async fn main() -> ExitCode {
 
     match dispatch(cli, operations).await {
         Ok(status) => ExitCode::from(status as u8),
-        Err(error) => {
+        Err(UsecaseError::InvalidParams(error)) => {
+            eprintln!("vaultemort: {error}");
+            ExitCode::from(INVALID_INPUT)
+        }
+        Err(UsecaseError::Failure(error)) => {
             let error = if let Some(registration) =
                 error.downcast_ref::<generate_member_id::RegistrationFailure>()
             {
@@ -59,25 +29,15 @@ async fn main() -> ExitCode {
     }
 }
 
-macro_rules! command_value {
-    ($outcome:expr) => {
-        match $outcome {
-            Ok(value) => value,
-            Err(UsecaseError::InvalidParams(error)) => return invalid_input(error),
-            Err(UsecaseError::Failure(error)) => return Err(error),
-        }
-    };
-}
-
-async fn dispatch(cli: Cli, operations: Vec<Operation>) -> anyhow::Result<i32> {
+async fn dispatch(cli: Cli, operations: Vec<Operation>) -> UsecaseResult<i32> {
     let directory = cli.dir;
-    let network = cli.network.into();
+    let network = network_config(cli.network);
     let token = env::var("VAULTEMORT_TOKEN").ok();
 
     match cli.command {
         Command::GenerateAdminId => {
             let params = generate_admin_id::RawParams { token };
-            let admin = command_value!(generate_admin_id_usecase(params));
+            let admin = generate_admin_id_usecase(params)?;
             print_member(&admin);
         }
         Command::GenerateMemberId { add_to } => {
@@ -87,12 +47,12 @@ async fn dispatch(cli: Cli, operations: Vec<Operation>) -> anyhow::Result<i32> {
                 token,
                 add_to,
             };
-            let member = command_value!(generate_member_id_usecase(params).await);
+            let member = generate_member_id_usecase(params).await?;
             print_member(&member);
         }
         Command::Admins => {
             let params = list_admins::RawParams { directory, token };
-            let admins = command_value!(list_admins_usecase(params).await);
+            let admins = list_admins_usecase(params).await?;
             for id in admins {
                 println!("{id}");
             }
@@ -104,7 +64,7 @@ async fn dispatch(cli: Cli, operations: Vec<Operation>) -> anyhow::Result<i32> {
                 network,
                 id,
             };
-            let publication = command_value!(add_admin_usecase(params).await);
+            let publication = add_admin_usecase(params).await?;
             println!("published {}", publication.version);
         }
         Command::RemoveAdmin { id } => {
@@ -114,12 +74,12 @@ async fn dispatch(cli: Cli, operations: Vec<Operation>) -> anyhow::Result<i32> {
                 network,
                 id,
             };
-            let publication = command_value!(remove_admin_usecase(params).await);
+            let publication = remove_admin_usecase(params).await?;
             println!("published {}", publication.version);
         }
         Command::Members => {
             let params = list_members::RawParams { directory, token };
-            let members = command_value!(list_members_usecase(params).await);
+            let members = list_members_usecase(params).await?;
             print_pairs(members);
         }
         Command::AddMember { prefix, id } => {
@@ -130,7 +90,7 @@ async fn dispatch(cli: Cli, operations: Vec<Operation>) -> anyhow::Result<i32> {
                 prefix,
                 id,
             };
-            let publication = command_value!(add_member_usecase(params).await);
+            let publication = add_member_usecase(params).await?;
             println!("published {}", publication.version);
         }
         Command::RemoveMember { prefix, id } => {
@@ -141,7 +101,7 @@ async fn dispatch(cli: Cli, operations: Vec<Operation>) -> anyhow::Result<i32> {
                 prefix,
                 id,
             };
-            let publication = command_value!(remove_member_usecase(params).await);
+            let publication = remove_member_usecase(params).await?;
             println!("published {}", publication.version);
         }
         Command::Publish(_) => {
@@ -151,7 +111,7 @@ async fn dispatch(cli: Cli, operations: Vec<Operation>) -> anyhow::Result<i32> {
                 network,
                 operations,
             };
-            let publication = command_value!(publish_vault_usecase(params).await);
+            let publication = publish_vault_usecase(params).await?;
             println!("published {}", publication.version);
         }
         Command::Delete { path } => {
@@ -161,7 +121,7 @@ async fn dispatch(cli: Cli, operations: Vec<Operation>) -> anyhow::Result<i32> {
                 network,
                 path,
             };
-            let publication = command_value!(delete_secret_usecase(params).await);
+            let publication = delete_secret_usecase(params).await?;
             println!("published {}", publication.version);
         }
         Command::Get { path } => {
@@ -170,8 +130,8 @@ async fn dispatch(cli: Cli, operations: Vec<Operation>) -> anyhow::Result<i32> {
                 token,
                 path,
             };
-            let value = command_value!(get_secret_usecase(params).await);
-            io::stdout().lock().write_all(&value)?;
+            let value = get_secret_usecase(params).await?;
+            write_stdout(&value)?;
         }
         Command::Run {
             prefix,
@@ -186,8 +146,9 @@ async fn dispatch(cli: Cli, operations: Vec<Operation>) -> anyhow::Result<i32> {
                 command,
                 shutdown: stop.clone(),
             };
-            let status = command_value!(run_application_usecase(params).await);
-            return Ok(child_status(&stop, status));
+            let status = run_application_usecase(params).await?;
+            let exit = child_status(&stop, status);
+            return Ok(exit);
         }
         Command::Agent {
             sync,
@@ -211,8 +172,9 @@ async fn dispatch(cli: Cli, operations: Vec<Operation>) -> anyhow::Result<i32> {
                 shutdown: stop.clone(),
                 report: report_agent_event,
             };
-            let status = command_value!(start_agent_usecase(params).await);
-            return Ok(child_status(&stop, status));
+            let status = start_agent_usecase(params).await?;
+            let exit = child_status(&stop, status);
+            return Ok(exit);
         }
         Command::Sync => {
             let stop = shutdown_signal()?;
@@ -223,16 +185,17 @@ async fn dispatch(cli: Cli, operations: Vec<Operation>) -> anyhow::Result<i32> {
                 shutdown: stop,
                 report: report_agent_event,
             };
-            command_value!(sync_vault_usecase(params).await);
+            sync_vault_usecase(params).await?;
         }
     }
 
     Ok(0)
 }
 
-fn invalid_input(error: impl Display) -> anyhow::Result<i32> {
-    eprintln!("vaultemort: {error}");
-    Ok(INVALID_INPUT)
+// support
+fn write_stdout(bytes: &[u8]) -> anyhow::Result<()> {
+    io::stdout().lock().write_all(bytes)?;
+    Ok(())
 }
 
 fn child_status(stop: &CancellationToken, status: i32) -> i32 {
@@ -283,9 +246,4 @@ fn report_agent_event(event: AgentEvent) {
         AgentEvent::Verified => eprintln!("peer synchronization verified"),
         AgentEvent::Retry(reason) => eprintln!("synchronization: {reason}"),
     }
-}
-
-#[cfg(test)]
-mod tests {
-    mod arguments;
 }

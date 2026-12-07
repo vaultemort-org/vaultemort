@@ -9,7 +9,7 @@ path = "src/vaultemort/main.rs"
 
 [[bin]]
 name = "vaultemort"
-path = "src/vaultemort-cli/main.rs"
+path = "src/vaultemort-cli/mod.rs"
 
 [dependencies]
 age = "0.13"

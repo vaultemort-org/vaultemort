@@ -148,6 +148,7 @@ fn shows_binary_version_help_and_rejects_an_unsupported_network_flag() {
         success(cli(dir.path(), &env, &["--version"])).trim(),
         format!("vaultemort {}", env!("CARGO_PKG_VERSION"))
     );
+    assert!(success(cli(dir.path(), &env, &["--help"])).contains("EXAMPLES:"));
     assert!(success(cli(dir.path(), &env, &["help", "agent"])).contains("--peers"));
     let unknown = cli(dir.path(), &env, &["agent", "--made-up"]);
     assert_eq!(unknown.status.code(), Some(2));

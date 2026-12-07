@@ -1,4 +1,4 @@
-use crate::arguments::{Cli, Command, ordered_operations};
+use crate::arguments::{Cli, Command, network_config, ordered_operations};
 use clap::{CommandFactory, Parser};
 use std::time::Duration;
 use vaultemort::usecases::publish_vault::Operation;
@@ -51,7 +51,7 @@ fn parses_simple_duration_units_and_rejects_invalid_ones() {
         "2m",
     ])
     .unwrap();
-    let network: vaultemort::usecases::start_agent::NetworkConfig = parsed.network.into();
+    let network = network_config(parsed.network);
     assert_eq!(network.check_timeout, Duration::from_millis(500));
     assert!(matches!(
         parsed.command,
@@ -81,7 +81,7 @@ fn parses_endpoint_and_ip_probe_peers_with_default_and_explicit_ports() {
         "sync",
     ])
     .unwrap();
-    let network: vaultemort::usecases::start_agent::NetworkConfig = parsed.network.into();
+    let network = network_config(parsed.network);
     assert_eq!(network.probe_port, 12345);
     assert!(network.peers.is_empty());
     assert_eq!(
