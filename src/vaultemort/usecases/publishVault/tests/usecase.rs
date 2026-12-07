@@ -1,0 +1,129 @@
+use super::*;
+
+#[tokio::test]
+async fn publishes_only_the_final_values_and_effective_recipients() {
+    let dir = tempdir().unwrap();
+    let state = root(dir.path());
+    let owner = identity::parse_token(state.token.as_deref()).unwrap();
+    let member = identity::issue_for(owner.root, owner.topic);
+    let reader = TestVault {
+        token: Some(identity::token(&member)),
+        ..state.clone()
+    };
+    publish(
+        &state,
+        vec![
+            Operation::Set("/app/A".into(), "first".into()),
+            Operation::Delete("/app/A".into()),
+            Operation::Set("/app/A".into(), "final".into()),
+            Operation::Set("/application/B".into(), "other".into()),
+            Operation::AddMember("/app/".into(), identity::id(&member).to_string()),
+        ],
+    )
+    .await;
+    assert_eq!(read(&reader, "/app/A").await.unwrap(), b"final");
+    assert_eq!(read(&reader, "/application/B").await, None);
+    publish(
+        &state,
+        vec![Operation::RemoveMember(
+            "/app/".into(),
+            identity::id(&member).to_string(),
+        )],
+    )
+    .await;
+    assert_eq!(read(&reader, "/app/A").await, None);
+    assert_eq!(read(&state, "/app/A").await.unwrap(), b"final");
+    let bytes = fs::read_to_string(dir.path().join("vaultemort.json")).unwrap();
+    assert!(!bytes.contains("final"));
+    assert!(!bytes.contains("AGE-SECRET-KEY"));
+}
+
+#[tokio::test]
+async fn failed_batch_preserves_the_entire_previous_snapshot() {
+    let dir = tempdir().unwrap();
+    let state = root(dir.path());
+    publish(&state, vec![]).await;
+    let path = dir.path().join("vaultemort.json");
+    let before = fs::read(&path).unwrap();
+    let result = publish_vault_usecase(RawParams {
+        directory: state.directory.clone(),
+        token: state.token.clone(),
+        network: state.network.clone(),
+        operations: vec![
+            Operation::Set("/app/OK".into(), "secret".into()),
+            Operation::Delete("/bad/../path".into()),
+        ],
+    })
+    .await;
+    assert!(matches!(result, Err(UsecaseError::InvalidParams(_))));
+    assert_eq!(fs::read(&path).unwrap(), before);
+}
+
+#[tokio::test]
+async fn interrupted_staging_does_not_replace_the_accepted_vault_after_restart() {
+    let dir = tempdir().unwrap();
+    let state = root(dir.path());
+    publish(
+        &state,
+        vec![Operation::Set("/KEY".into(), "accepted".into())],
+    )
+    .await;
+    let path = dir.path().join("vaultemort.json");
+    let before = fs::read(&path).unwrap();
+    let private = dir.path().join(".vaultemort");
+    fs::write(private.join("unfinished"), b"truncated").unwrap();
+    assert_eq!(read(&state.clone(), "/KEY").await.unwrap(), b"accepted");
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o077, 0);
+    assert_eq!(
+        fs::metadata(private.join("vault-id"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o077,
+        0
+    );
+    // No private endpoint key is written to disk.
+    assert!(!private.join("endpoint-key").exists());
+    fs::write(&path, b"{}").unwrap();
+    assert!(matches!(
+        get_secret::get_secret_usecase(get_secret::RawParams {
+            directory: state.directory.clone(),
+            token: state.token.clone(),
+            path: "/KEY".into()
+        })
+        .await,
+        Err(UsecaseError::Failure(_))
+    ));
+}
+
+#[tokio::test]
+async fn rejects_a_bad_batch_before_opening_the_directory_or_checking_authority() {
+    let dir = tempdir().unwrap();
+    let root = root(dir.path());
+    let outsider = new_signer(&root).state;
+    let malformed = |issuer: &TestVault| RawParams {
+        directory: issuer.directory.clone(),
+        token: issuer.token.clone(),
+        network: issuer.network.clone(),
+        operations: vec![Operation::Delete("relative".into())],
+    };
+
+    assert!(matches!(
+        publish_vault_usecase(malformed(&outsider)).await,
+        Err(UsecaseError::InvalidParams(ParamError::InvalidPath))
+    ));
+    assert!(!dir.path().join(".vaultemort").exists());
+    publish(&root, vec![]).await;
+    let vault = dir.path().join("vaultemort.json");
+    let before = fs::read(&vault).unwrap();
+    assert!(matches!(
+        publish_vault_usecase(malformed(&outsider)).await,
+        Err(UsecaseError::InvalidParams(ParamError::InvalidPath))
+    ));
+    assert!(matches!(
+        publish_vault_usecase(malformed(&root)).await,
+        Err(UsecaseError::InvalidParams(ParamError::InvalidPath))
+    ));
+    assert_eq!(fs::read(vault).unwrap(), before);
+}

@@ -1,0 +1,49 @@
+use super::*;
+
+pub struct RawParams {
+    pub token: Option<String>,
+    pub directory: PathBuf,
+    pub network: NetworkConfig,
+    pub add_to: Option<String>,
+}
+
+pub(super) struct Params {
+    pub requester: Member,
+    pub registration: Option<Registration>,
+}
+
+pub(super) struct Registration {
+    pub vault: Vault,
+    pub network: NetworkConfig,
+    pub prefix: String,
+}
+
+pub(super) async fn parse_params(raw_params: RawParams) -> Result<Params> {
+    let token = raw_params.token.as_deref();
+    let Some(prefix) = raw_params.add_to else {
+        return Ok(Params {
+            requester: member::get(token)?,
+            registration: None,
+        });
+    };
+
+    if !vault_utils::is_prefix(&prefix) {
+        return Err(ParamError::InvalidPath.into());
+    }
+
+    let admin = member::get(token)?;
+    let requester = admin.clone();
+    let vault = vault::open(&raw_params.directory, admin).await?;
+    vault::require_admin(&vault)?;
+
+    let registration = Registration {
+        vault,
+        network: raw_params.network,
+        prefix,
+    };
+
+    Ok(Params {
+        requester,
+        registration: Some(registration),
+    })
+}
