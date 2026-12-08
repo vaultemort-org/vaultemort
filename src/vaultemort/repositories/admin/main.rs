@@ -1,9 +1,16 @@
 use super::*;
 
-pub(crate) fn issue(requester: Option<&Member>) -> Member {
+pub(crate) fn issue(requester: Option<&Member>, peers: Vec<EndpointId>) -> Member {
     match requester {
-        Some(requester) => identity::issue_for(requester.root, requester.topic.clone()),
-        None => identity::issue_root(),
+        Some(requester) => {
+            let peers = if peers.is_empty() {
+                requester.peers.clone()
+            } else {
+                peers
+            };
+            identity::issue_for(requester.root, requester.topic.clone(), peers)
+        }
+        None => identity::issue_root_with_peers(peers),
     }
 }
 

@@ -13,11 +13,31 @@ fn token_round_trips_root_topic_and_secret_key() {
     assert_eq!(identity::vault_id(&parsed), identity::vault_id(&root));
     assert_eq!(identity::token(&parsed), identity::token(&root));
 
-    let node = identity::issue_for(root.root, root.topic.clone());
+    let peer_a = SecretKey::generate().public();
+    let peer_b = SecretKey::generate().public();
+    let node = identity::issue_for(
+        root.root,
+        root.topic.clone(),
+        vec![peer_a, root.root, peer_b, peer_a],
+    );
     assert!(!identity::is_root(&node));
     assert_eq!(node.root, root.root);
+    assert_eq!(node.peers, vec![peer_a, peer_b]);
     assert_eq!(identity::vault_id(&node), identity::vault_id(&root));
     assert_ne!(identity::id(&node), identity::id(&root));
+
+    let node_token = identity::token(&node);
+    let parts: Vec<&str> = node_token.split('.').collect();
+    assert_eq!(parts.len(), 5);
+    assert_eq!(parts[0], root.root.to_string());
+    assert_eq!(parts[1], peer_a.to_string());
+    assert_eq!(parts[2], peer_b.to_string());
+
+    let parsed_node = identity::parse_token(Some(&node_token)).unwrap();
+    assert_eq!(parsed_node.root, root.root);
+    assert_eq!(parsed_node.peers, vec![peer_a, peer_b]);
+    assert_eq!(identity::id(&parsed_node), identity::id(&node));
+    assert_eq!(identity::token(&parsed_node), node_token);
 }
 
 #[test]

@@ -22,7 +22,7 @@ async fn checks_the_path_and_credentials_before_opening_the_vault() {
     let root = root(&directory);
     publish(&root, vec![Operation::Set("/app/A".into(), "value".into())]).await;
     let owner = identity::parse_token(root.token.as_deref()).unwrap();
-    let other = identity::issue_for(owner.root, owner.topic);
+    let other = identity::issue_for(owner.root, owner.topic, Vec::new());
     assert_eq!(
         rejection(parse_params(request("/app/A", Some(identity::token(&other)))).await),
         ParamError::UnreadableSecret

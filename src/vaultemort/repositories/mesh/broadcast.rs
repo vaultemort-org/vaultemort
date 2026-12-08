@@ -55,7 +55,7 @@ pub(crate) async fn broadcast(
                 .await?;
 
                 let result = async {
-                    let bootstrap = net::bootstrap_peers(network, member.root);
+                    let bootstrap = net::bootstrap_peers(network, member.root, &member.peers);
                     net::load_peers(directory, &mut mesh, &bootstrap).await?;
                     net::connect(&mesh).await?;
                     publish_newer_local_vault(directory, member, &mesh).await?;

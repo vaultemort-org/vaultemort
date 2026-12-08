@@ -17,6 +17,7 @@ impl fmt::Debug for MeshTopic {
 #[derive(Clone)]
 pub struct Member {
     pub(crate) root: EndpointId,
+    pub(crate) peers: Vec<EndpointId>,
     pub(crate) topic: MeshTopic,
     pub(crate) secret_key: SecretKey,
 }
@@ -26,6 +27,7 @@ impl fmt::Debug for Member {
         f.debug_struct("Member")
             .field("id", &id(self))
             .field("root", &self.root)
+            .field("peers", &self.peers)
             .field("vault_id", &vault_id(self))
             .finish()
     }
@@ -80,39 +82,57 @@ pub(crate) fn parse_token(token: Option<&str>) -> Result<Member> {
     let token = token.ok_or_else(|| anyhow!("missing node token"))?;
     let parts: Vec<&str> = token.split('.').collect();
     ensure!(
-        parts.len() == 3,
-        "a token must be <root_id>.<mesh_topic_id>.<secret_key>"
+        parts.len() >= 3,
+        "a token must be <root_id>[.<peer_id>...].<mesh_topic_id>.<secret_key>"
     );
 
     let root = parse_id(parts[0]).map_err(|_| anyhow!("invalid root ID in token"))?;
-    let topic = parse_topic(parts[1])?;
-    let mut secret_bytes =
-        decode_hex_32(parts[2]).ok_or_else(|| anyhow!("invalid private key in token"))?;
+    let mut raw_peers = Vec::with_capacity(parts.len() - 3);
+    for part in &parts[1..parts.len() - 2] {
+        let peer = parse_id(part).map_err(|_| anyhow!("invalid peer ID in token"))?;
+        raw_peers.push(peer);
+    }
+
+    let topic = parse_topic(parts[parts.len() - 2])?;
+    let mut secret_bytes = decode_hex_32(parts[parts.len() - 1])
+        .ok_or_else(|| anyhow!("invalid private key in token"))?;
     let secret_key = SecretKey::from_bytes(&secret_bytes);
     secret_bytes.zeroize();
 
-    Ok(Member {
+    let peers = normalize_peers(root, raw_peers);
+    let member = Member {
         root,
+        peers,
         topic,
         secret_key,
-    })
+    };
+    Ok(member)
 }
 
+#[cfg(test)]
 pub(crate) fn issue_root() -> Member {
+    issue_root_with_peers(Vec::new())
+}
+
+pub(crate) fn issue_root_with_peers(peers: Vec<EndpointId>) -> Member {
     let secret_key = SecretKey::generate();
     let root = secret_key.public();
     let topic = generate_topic();
+    let peers = normalize_peers(root, peers);
 
     Member {
         root,
+        peers,
         topic,
         secret_key,
     }
 }
 
-pub(crate) fn issue_for(root: EndpointId, topic: MeshTopic) -> Member {
+pub(crate) fn issue_for(root: EndpointId, topic: MeshTopic, peers: Vec<EndpointId>) -> Member {
+    let peers = normalize_peers(root, peers);
     Member {
         root,
+        peers,
         topic,
         secret_key: SecretKey::generate(),
     }
@@ -135,12 +155,15 @@ pub fn token(member: &Member) -> String {
     let secret_hex = hex::encode(secret_bytes);
     secret_bytes.zeroize();
 
-    format!(
-        "{}.{}.{}",
-        member.root,
-        topic_hex(&member.topic),
-        secret_hex
-    )
+    let mut parts = Vec::with_capacity(member.peers.len() + 3);
+    parts.push(member.root.to_string());
+    for peer in &member.peers {
+        parts.push(peer.to_string());
+    }
+    parts.push(topic_hex(&member.topic));
+    parts.push(secret_hex);
+
+    parts.join(".")
 }
 
 pub(crate) fn sign(key: &SecretKey, payload: &[u8]) -> SignatureRecord {
@@ -175,6 +198,16 @@ pub(crate) fn parse_id(value: &str) -> Result<EndpointId> {
 }
 
 // support
+fn normalize_peers(root: EndpointId, peers: Vec<EndpointId>) -> Vec<EndpointId> {
+    let mut unique = Vec::with_capacity(peers.len());
+    for peer in peers {
+        if peer != root && !unique.contains(&peer) {
+            unique.push(peer);
+        }
+    }
+    unique
+}
+
 fn decode_hex_32(value: &str) -> Option<[u8; 32]> {
     if !is_lowercase_hex(value, 64) {
         return None;

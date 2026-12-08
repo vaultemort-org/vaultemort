@@ -84,7 +84,7 @@ fn readers_are_the_admins_plus_whole_segment_prefix_grants() {
 #[test]
 fn reencrypts_only_secrets_whose_readers_changed_and_keeps_versions_monotonic() {
     let root = identity::issue_root();
-    let worker = identity::issue_for(root.root, root.topic.clone());
+    let worker = identity::issue_for(root.root, root.topic.clone(), Vec::new());
 
     let initial = vault::initial(identity::vault_id(&root), root.root);
     let first = encrypt_and_sign(

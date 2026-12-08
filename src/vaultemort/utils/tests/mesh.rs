@@ -66,21 +66,22 @@ async fn two_endpoints_synchronize_a_vault_over_a_shared_mesh_topic() {
 }
 
 #[test]
-fn bootstrap_peers_include_root_when_discovery_or_relay_is_enabled() {
+fn bootstrap_peers_include_root_and_token_peers_when_discovery_or_relay_is_enabled() {
     let root = SecretKey::generate().public();
+    let peer_a = SecretKey::generate().public();
+    let peer_b = SecretKey::generate().public();
     let default_config = NetworkConfig::default();
-    assert!(
-        mesh::bootstrap_peers(&default_config, root)
-            .iter()
-            .any(|peer| peer.id == root)
-    );
+    let peers = mesh::bootstrap_peers(&default_config, root, &[peer_a, peer_b]);
+    assert!(peers.iter().any(|peer| peer.id == root));
+    assert!(peers.iter().any(|peer| peer.id == peer_a));
+    assert!(peers.iter().any(|peer| peer.id == peer_b));
 
     let offline = NetworkConfig {
         dns: false,
         relay: RelayMode::Disabled,
         ..Default::default()
     };
-    assert!(mesh::bootstrap_peers(&offline, root).is_empty());
+    assert!(mesh::bootstrap_peers(&offline, root, &[peer_a]).is_empty());
 }
 
 #[tokio::test]

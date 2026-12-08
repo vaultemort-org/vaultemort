@@ -15,7 +15,7 @@ use vaultemort::{
 
 const EXAMPLES: &str = "\
 ENVIRONMENT:
-  VAULTEMORT_TOKEN          Node token (<root_id>.<mesh_topic_id>.<secret_key>)
+  VAULTEMORT_TOKEN          Node token (<root_id>[.<peer_id>...].<mesh_topic_id>.<secret_key>)
   VAULTEMORT_DIR            Local replica directory (default: /var/lib/vaultemort)
   VAULTEMORT_PEERS          Comma-separated peers (<ID>, <ID@IP:port>, <IP>, or <IP:port>)
 

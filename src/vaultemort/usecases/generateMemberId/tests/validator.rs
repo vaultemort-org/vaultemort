@@ -18,7 +18,7 @@ async fn checks_the_prefix_first_and_needs_an_admin_only_to_register() {
 
     let root = root(&directory);
     let owner = identity::parse_token(root.token.as_deref()).unwrap();
-    let plain_member = identity::issue_for(owner.root, owner.topic);
+    let plain_member = identity::issue_for(owner.root, owner.topic, Vec::new());
     let reader = TestVault {
         token: Some(identity::token(&plain_member)),
         ..root.clone()

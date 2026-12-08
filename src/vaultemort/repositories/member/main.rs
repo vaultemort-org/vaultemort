@@ -4,8 +4,13 @@ pub(crate) fn get(token: Option<&str>) -> Result<Member, Rejection> {
     identity::parse_token(token).map_err(|_| Rejection::InvalidToken)
 }
 
-pub(crate) fn issue(requester: &Member) -> Member {
-    identity::issue_for(requester.root, requester.topic.clone())
+pub(crate) fn issue(requester: &Member, peers: Vec<EndpointId>) -> Member {
+    let peers = if peers.is_empty() {
+        requester.peers.clone()
+    } else {
+        peers
+    };
+    identity::issue_for(requester.root, requester.topic.clone(), peers)
 }
 
 pub(crate) fn list(vault: &Vault) -> Vec<(String, String)> {

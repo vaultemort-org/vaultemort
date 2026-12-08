@@ -5,6 +5,7 @@ use crate::{
     Member,
     repositories::{admin, member},
 };
+use iroh::EndpointId;
 use validator::parse_params;
 
 pub use crate::utils::error::{Rejection as ParamError, UsecaseError};

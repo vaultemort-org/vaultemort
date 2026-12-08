@@ -86,7 +86,7 @@ async fn failed_reencryption_leaves_the_accepted_revision_and_grants_untouched()
 
     // Replace /KEY ciphertext with one encrypted only for another key, signed by root.
     let owner = identity::parse_token(state.token.as_deref())?;
-    let outsider = member::issue(&owner);
+    let outsider = member::issue(&owner, Vec::new());
     let file = dir.path().join("vaultemort.json");
     let mut signed: SignedVault = serde_json::from_slice(&fs::read(&file)?)?;
     let unreadable = encryption::encrypt(b"secret", &BTreeSet::from([identity::id(&outsider)]))?;

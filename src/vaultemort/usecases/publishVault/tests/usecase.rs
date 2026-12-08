@@ -5,7 +5,7 @@ async fn publishes_only_the_final_values_and_effective_recipients() {
     let dir = tempdir().unwrap();
     let state = root(dir.path());
     let owner = identity::parse_token(state.token.as_deref()).unwrap();
-    let member = identity::issue_for(owner.root, owner.topic);
+    let member = identity::issue_for(owner.root, owner.topic, Vec::new());
     let reader = TestVault {
         token: Some(identity::token(&member)),
         ..state.clone()

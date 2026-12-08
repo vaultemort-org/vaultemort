@@ -15,7 +15,7 @@ async fn grants_one_prefix_without_exposing_other_paths() {
     let vault = dir.path().join("vaultemort.json");
     let before: SignedVault = from_slice(&fs::read(&vault).unwrap()).unwrap();
     let owner = identity::parse_token(root.token.as_deref()).unwrap();
-    let member = identity::issue_for(owner.root, owner.topic);
+    let member = identity::issue_for(owner.root, owner.topic, Vec::new());
     let reader = TestVault {
         token: Some(identity::token(&member)),
         ..root.clone()
@@ -63,7 +63,7 @@ async fn only_publish_creates_a_vault() {
     let dir = tempdir().unwrap();
     let root = root(dir.path());
     let owner = identity::parse_token(root.token.as_deref()).unwrap();
-    let member = identity::issue_for(owner.root, owner.topic);
+    let member = identity::issue_for(owner.root, owner.topic, Vec::new());
     let grant = RawParams {
         directory: root.directory.clone(),
         token: root.token.clone(),

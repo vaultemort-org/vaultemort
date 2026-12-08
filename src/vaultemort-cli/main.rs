@@ -36,7 +36,8 @@ async fn dispatch(cli: Cli, operations: Vec<Operation>) -> UsecaseResult<i32> {
 
     match cli.command {
         Command::GenerateAdminId => {
-            let params = generate_admin_id::RawParams { token };
+            let peers = network.peers.into_iter().map(|addr| addr.id).collect();
+            let params = generate_admin_id::RawParams { token, peers };
             let admin = generate_admin_id_usecase(params)?;
             print_member(&admin);
         }

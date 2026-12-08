@@ -9,6 +9,7 @@ pub struct RawParams {
 
 pub(super) struct Params {
     pub requester: Member,
+    pub peers: Vec<EndpointId>,
     pub registration: Option<Registration>,
 }
 
@@ -20,9 +21,17 @@ pub(super) struct Registration {
 
 pub(super) async fn parse_params(raw_params: RawParams) -> Result<Params> {
     let token = raw_params.token.as_deref();
+    let peers: Vec<EndpointId> = raw_params
+        .network
+        .peers
+        .iter()
+        .map(|addr| addr.id)
+        .collect();
+
     let Some(prefix) = raw_params.add_to else {
         return Ok(Params {
             requester: member::get(token)?,
+            peers,
             registration: None,
         });
     };
@@ -44,6 +53,7 @@ pub(super) async fn parse_params(raw_params: RawParams) -> Result<Params> {
 
     Ok(Params {
         requester,
+        peers,
         registration: Some(registration),
     })
 }

@@ -10,6 +10,7 @@ use crate::{
     utils::{identity, vault as vault_utils},
 };
 use anyhow::{Error, Result};
+use iroh::EndpointId;
 use std::{fmt, path::PathBuf};
 use validator::parse_params;
 

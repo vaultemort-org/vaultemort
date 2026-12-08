@@ -176,7 +176,7 @@ async fn watch_document(
     report: Reporter<'_>,
 ) -> Result<()> {
     let mut events = mesh.doc.subscribe().await?;
-    let bootstrap = net::bootstrap_peers(&agent.network, agent.member.root);
+    let bootstrap = net::bootstrap_peers(&agent.network, agent.member.root, &agent.member.peers);
     let mut peers = net::load_peers(directory, mesh, &bootstrap).await?;
     net::connect(mesh).await?;
 

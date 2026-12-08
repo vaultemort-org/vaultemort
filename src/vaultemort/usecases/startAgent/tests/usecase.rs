@@ -5,7 +5,7 @@ async fn verifies_a_peer_before_launch_and_restarts_only_for_effective_environme
     let dir = tempdir().unwrap();
     let writer = root(&dir.path().join("writer"));
     let owner = identity::parse_token(writer.token.as_deref()).unwrap();
-    let worker = identity::issue_for(owner.root, owner.topic.clone());
+    let worker = identity::issue_for(owner.root, owner.topic.clone(), Vec::new());
     publish(
         &writer,
         vec![

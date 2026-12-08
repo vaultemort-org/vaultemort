@@ -31,7 +31,7 @@ async fn refuses_a_stored_secret_outside_the_readers_grants() {
     )
     .await;
     let owner = identity::parse_token(state.token.as_deref()).unwrap();
-    let member = identity::issue_for(owner.root, owner.topic);
+    let member = identity::issue_for(owner.root, owner.topic, Vec::new());
     let reader = TestVault {
         token: Some(identity::token(&member)),
         ..state

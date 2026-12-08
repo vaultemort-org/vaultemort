@@ -33,7 +33,7 @@ async fn a_member_without_a_grant_cannot_read_a_secret() -> Result<()> {
     publish(&state, vec![Operation::Set("/KEY".into(), "value".into())]).await;
 
     let owner = identity::parse_token(state.token.as_deref())?;
-    let outsider = identity::issue_for(owner.root, owner.topic);
+    let outsider = identity::issue_for(owner.root, owner.topic, Vec::new());
     let vault = vault::open(&state.directory, outsider).await?;
 
     let error = get(&vault, "/KEY")

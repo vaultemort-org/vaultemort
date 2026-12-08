@@ -32,9 +32,11 @@ pub(crate) fn rejection<T>(result: anyhow::Result<T>) -> Rejection {
 }
 
 pub(crate) fn root(directory: &Path) -> TestVault {
-    let admin =
-        generate_admin_id::generate_admin_id_usecase(generate_admin_id::RawParams { token: None })
-            .expect("expected a node identity");
+    let admin = generate_admin_id::generate_admin_id_usecase(generate_admin_id::RawParams {
+        token: None,
+        peers: Vec::new(),
+    })
+    .expect("expected a node identity");
 
     TestVault {
         directory: directory.to_owned(),
@@ -53,6 +55,7 @@ pub(crate) fn root(directory: &Path) -> TestVault {
 pub(crate) fn new_signer(state: &TestVault) -> Signer {
     let admin = generate_admin_id::generate_admin_id_usecase(generate_admin_id::RawParams {
         token: state.token.clone(),
+        peers: Vec::new(),
     })
     .expect("expected a node identity");
 

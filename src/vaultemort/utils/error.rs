@@ -4,7 +4,7 @@ use thiserror::Error;
 pub enum Rejection {
     #[error("invalid node ID")]
     InvalidId,
-    #[error("a token must be <root_id>.<mesh_topic_id>.<secret_key>")]
+    #[error("a token must be <root_id>[.<peer_id>...].<mesh_topic_id>.<secret_key>")]
     InvalidToken,
     #[error("the signer is not authorized for this change")]
     Unauthorized,

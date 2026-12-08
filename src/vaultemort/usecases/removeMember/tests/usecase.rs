@@ -5,7 +5,7 @@ async fn revoking_a_prefix_reencrypts_its_secrets_for_the_remaining_readers() {
     let dir = tempdir().unwrap();
     let root = root(dir.path());
     let owner = identity::parse_token(root.token.as_deref()).unwrap();
-    let member = identity::issue_for(owner.root, owner.topic);
+    let member = identity::issue_for(owner.root, owner.topic, Vec::new());
     let reader = TestVault {
         token: Some(identity::token(&member)),
         ..root.clone()

@@ -88,11 +88,18 @@ pub(crate) struct Peers {
     requested: Option<String>,
 }
 
-pub(crate) fn bootstrap_peers(config: &NetworkConfig, root: EndpointId) -> Vec<EndpointAddr> {
+pub(crate) fn bootstrap_peers(
+    config: &NetworkConfig,
+    root: EndpointId,
+    token_peers: &[EndpointId],
+) -> Vec<EndpointAddr> {
     let mut peers = config.peers.clone();
     let can_resolve_id = config.dns || !matches!(config.relay, RelayMode::Disabled);
     if can_resolve_id {
         peers.push(EndpointAddr::new(root));
+        for &peer in token_peers {
+            peers.push(EndpointAddr::new(peer));
+        }
     }
 
     peers
