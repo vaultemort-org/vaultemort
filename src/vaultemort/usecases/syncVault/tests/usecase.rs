@@ -1,0 +1,65 @@
+use super::*;
+
+#[tokio::test]
+async fn syncs_once_from_a_peer_and_exits() {
+    let seed_dir = tempdir().unwrap();
+    let client_dir = tempdir().unwrap();
+
+    let owner = root(seed_dir.path());
+    let worker = new_signer(&owner);
+    publish(
+        &owner,
+        vec![
+            Operation::Set("/app/KEY".into(), "from-seed".into()),
+            Operation::AddMember("/app/".into(), worker.id.clone()),
+        ],
+    )
+    .await;
+
+    let seed_stop = CancellationToken::new();
+    let (addr_tx, mut addr_rx) = mpsc::unbounded_channel();
+    let seed_params = start_agent::RawParams {
+        token: owner.token.clone(),
+        directory: seed_dir.path().to_owned(),
+        network: owner.network.clone(),
+        shutdown: seed_stop.clone(),
+        report: move |event| {
+            if let AgentEvent::Listening(addr) = event {
+                let _ = addr_tx.send(addr);
+            }
+        },
+        sync: SyncMode::Live,
+        interval: None,
+        prefix: None,
+        command: Vec::new(),
+    };
+    let seed_task = tokio::spawn(start_agent_usecase(seed_params));
+    let seed_addr = timeout(Duration::from_secs(5), addr_rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+
+    let mut client_network = owner.network.clone();
+    client_network.peers = vec![seed_addr];
+    let outcome = sync_vault_usecase(RawParams {
+        token: worker.state.token.clone(),
+        directory: client_dir.path().to_owned(),
+        network: client_network,
+        shutdown: CancellationToken::new(),
+        report: |_| (),
+    })
+    .await;
+    assert!(outcome.is_ok(), "{outcome:?}");
+
+    let client_state = TestVault {
+        directory: client_dir.path().to_owned(),
+        ..worker.state.clone()
+    };
+    assert_eq!(
+        read(&client_state, "/app/KEY").await,
+        Some(b"from-seed".to_vec())
+    );
+
+    seed_stop.cancel();
+    assert!(matches!(seed_task.await.unwrap(), Ok(0)));
+}

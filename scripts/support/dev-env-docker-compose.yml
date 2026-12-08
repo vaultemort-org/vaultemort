@@ -1,0 +1,40 @@
+services:
+  shell:
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM rust:1.100-bookworm
+        WORKDIR /usr/app/
+        RUN apt-get update \
+         && apt-get install -y --no-install-recommends git musl-tools \
+         && apt-get clean \
+         && rm -rf /var/lib/apt/lists/* \
+         && git config --global --add safe.directory /usr/app \
+         && echo 'export PATH="/usr/local/cargo/bin:$PATH"' >> /etc/profile \
+         && rustup component add clippy rustfmt \
+         && rustup target add x86_64-unknown-linux-musl
+
+    entrypoint: /bin/bash -lc
+
+    command: ['./scripts/check.sh']
+
+    env_file:
+      - path: ../../.env
+        required: false
+
+    environment:
+      DOCKER: 'true'
+      CI: ${CI:-}
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_TARGET_DIR: /cargo-target
+
+    volumes:
+      - vaultemort-cargo-registry:/usr/local/cargo/registry
+      - vaultemort-cargo-git:/usr/local/cargo/git
+      - vaultemort-cargo-target:/cargo-target
+      - ../../:/usr/app
+
+volumes:
+  vaultemort-cargo-registry:
+  vaultemort-cargo-git:
+  vaultemort-cargo-target:

@@ -1,0 +1,155 @@
+use crate::{
+    NetworkConfig,
+    utils::{identity, mesh},
+};
+use iroh::{RelayMode, SecretKey};
+use n0_future::StreamExt;
+use std::time::Duration;
+use tempfile::tempdir;
+
+#[tokio::test]
+async fn two_endpoints_synchronize_a_vault_over_a_shared_mesh_topic() {
+    let publisher_dir = tempdir().unwrap();
+    let subscriber_dir = tempdir().unwrap();
+    let topic = identity::generate_topic();
+    let config = NetworkConfig {
+        bind: vec!["127.0.0.1:0".parse().unwrap()],
+        relay: RelayMode::Disabled,
+        mdns: false,
+        dns: false,
+        peers: Vec::new(),
+        probe_port: 0,
+        check_timeout: Duration::from_secs(5),
+        ..Default::default()
+    };
+
+    let publisher_key = SecretKey::generate();
+    let subscriber_key = SecretKey::generate();
+    let publisher = mesh::open(publisher_dir.path(), publisher_key.clone(), &topic, &config)
+        .await
+        .unwrap();
+    let mut subscriber = mesh::open(
+        subscriber_dir.path(),
+        subscriber_key.clone(),
+        &topic,
+        &config,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(mesh::address(&publisher).id, publisher_key.public());
+    assert_eq!(mesh::address(&subscriber).id, subscriber_key.public());
+
+    let mut events = subscriber.doc.subscribe().await.unwrap();
+    mesh::publish(&publisher, b"payload".to_vec())
+        .await
+        .unwrap();
+    mesh::add_peer(&mut subscriber, mesh::address(&publisher));
+    mesh::connect(&subscriber).await.unwrap();
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(hash) = mesh::selected_hash(&subscriber).await.unwrap()
+                && let Some(bytes) = mesh::content(&subscriber, hash).await
+            {
+                assert_eq!(bytes, b"payload");
+                break;
+            }
+            let _ = events.next().await;
+        }
+    })
+    .await
+    .unwrap();
+
+    mesh::close(publisher).await.unwrap();
+    mesh::close(subscriber).await.unwrap();
+}
+
+#[test]
+fn bootstrap_peers_include_root_and_token_peers_when_discovery_or_relay_is_enabled() {
+    let root = SecretKey::generate().public();
+    let peer_a = SecretKey::generate().public();
+    let peer_b = SecretKey::generate().public();
+    let default_config = NetworkConfig::default();
+    let peers = mesh::bootstrap_peers(&default_config, root, &[peer_a, peer_b]);
+    assert!(peers.iter().any(|peer| peer.id == root));
+    assert!(peers.iter().any(|peer| peer.id == peer_a));
+    assert!(peers.iter().any(|peer| peer.id == peer_b));
+
+    let offline = NetworkConfig {
+        dns: false,
+        relay: RelayMode::Disabled,
+        ..Default::default()
+    };
+    assert!(mesh::bootstrap_peers(&offline, root, &[peer_a]).is_empty());
+}
+
+#[tokio::test]
+async fn udp_probe_discovers_same_vault_peer_by_ip_and_ignores_other_vaults() {
+    let probe_socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let probe_port = probe_socket.local_addr().unwrap().port();
+    drop(probe_socket);
+
+    let seed_dir = tempdir().unwrap();
+    let client_dir = tempdir().unwrap();
+    let foreign_dir = tempdir().unwrap();
+
+    let topic = identity::generate_topic();
+    let other_topic = identity::generate_topic();
+
+    let seed_config = NetworkConfig {
+        bind: vec!["127.0.0.1:0".parse().unwrap()],
+        relay: RelayMode::Disabled,
+        mdns: false,
+        dns: false,
+        probe_port,
+        check_timeout: Duration::from_secs(5),
+        ..Default::default()
+    };
+    let seed_key = SecretKey::generate();
+    let seed = mesh::open(seed_dir.path(), seed_key.clone(), &topic, &seed_config)
+        .await
+        .unwrap();
+
+    let probe_target = std::net::SocketAddr::new("127.0.0.1".parse().unwrap(), probe_port);
+    let client_config = NetworkConfig {
+        bind: vec!["127.0.0.1:0".parse().unwrap()],
+        relay: RelayMode::Disabled,
+        mdns: false,
+        dns: false,
+        probe_port: 0,
+        probe_peers: vec![probe_target],
+        check_timeout: Duration::from_secs(5),
+        ..Default::default()
+    };
+
+    let mut client = mesh::open(
+        client_dir.path(),
+        SecretKey::generate(),
+        &topic,
+        &client_config,
+    )
+    .await
+    .unwrap();
+    mesh::load_peers(client_dir.path(), &mut client, &[])
+        .await
+        .unwrap();
+    assert!(client.peers.contains_key(&seed_key.public()));
+
+    let mut foreign = mesh::open(
+        foreign_dir.path(),
+        SecretKey::generate(),
+        &other_topic,
+        &client_config,
+    )
+    .await
+    .unwrap();
+    mesh::load_peers(foreign_dir.path(), &mut foreign, &[])
+        .await
+        .unwrap();
+    assert!(foreign.peers.is_empty());
+
+    mesh::close(foreign).await.unwrap();
+    mesh::close(client).await.unwrap();
+    mesh::close(seed).await.unwrap();
+}

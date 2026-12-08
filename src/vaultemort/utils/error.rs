@@ -1,0 +1,50 @@
+use thiserror::Error;
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum Rejection {
+    #[error("invalid node ID")]
+    InvalidId,
+    #[error("a token must be <root_id>[.<peer_id>...].<mesh_topic_id>.<secret_key>")]
+    InvalidToken,
+    #[error("the signer is not authorized for this change")]
+    Unauthorized,
+    #[error("this directory is bound to a different vault")]
+    WrongVault,
+    #[error("no accepted vault in this directory")]
+    MissingVault,
+    #[error("this secret does not exist or is not readable with this identity")]
+    UnreadableSecret,
+    #[error("the local clock is behind the accepted version")]
+    ClockBehind,
+    #[error("expected an absolute secret path or a directory prefix ending in /")]
+    InvalidPath,
+    #[error("a pinned root's enrollment cannot be removed")]
+    RootEnrollment,
+    #[error("expected a path prefix and a nonempty application command together")]
+    InvalidCommand,
+    #[error("synchronization durations must be greater than zero")]
+    InvalidDuration,
+    #[error("--interval requires interval synchronization")]
+    UnexpectedInterval,
+    #[error("another agent already owns this replica")]
+    AgentRunning,
+}
+
+#[derive(Debug, Error)]
+pub enum UsecaseError {
+    #[error(transparent)]
+    InvalidParams(#[from] Rejection),
+    #[error(transparent)]
+    Failure(anyhow::Error),
+}
+
+pub type UsecaseResult<T> = std::result::Result<T, UsecaseError>;
+
+// support
+impl From<anyhow::Error> for UsecaseError {
+    fn from(error: anyhow::Error) -> Self {
+        error
+            .downcast::<Rejection>()
+            .map_or_else(Self::Failure, Self::InvalidParams)
+    }
+}

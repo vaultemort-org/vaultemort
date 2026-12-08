@@ -1,0 +1,42 @@
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - master
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: true
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Test
+        run: ./scripts/run-dev-env-docker.sh shell './scripts/check.sh'
+
+      - name: Build release binary (x86_64-unknown-linux-musl)
+        run: ./scripts/run-dev-env-docker.sh shell './scripts/build-release.sh'
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)"
+          tag="v$version"
+
+          if gh release view "$tag" >/dev/null 2>&1; then
+            git tag -f "$tag"
+            git push --force origin "$tag"
+            gh release upload "$tag" dist/* --clobber
+          else
+            gh release create "$tag" dist/* --title "$tag" --generate-notes
+          fi

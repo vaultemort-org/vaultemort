@@ -1,17 +1,27 @@
-name: tests
+name: Test
 
 on:
+  workflow_dispatch:
   push:
-    branches: [master]
+    branches:
+      - master
+  pull_request:
+    branches:
+      - master
 
 permissions:
   contents: read
 
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - name: Run Dockerized tests
-        run: ./test/run.sh
+      - uses: actions/checkout@v5
+
+      - name: Check the Rust library and CLI
+        run: ./scripts/run-dev-env-docker.sh shell './scripts/check.sh'
