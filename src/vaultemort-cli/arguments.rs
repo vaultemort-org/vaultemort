@@ -114,6 +114,10 @@ Examples:
     #[command(after_help = "Example:\n  vaultemort delete /app/OLD_KEY")]
     Delete { path: String },
 
+    /// List readable secret paths from the local snapshot.
+    #[command(after_help = "Example:\n  vaultemort secrets")]
+    Secrets,
+
     /// Write the exact decrypted secret bytes from the local snapshot to stdout.
     #[command(after_help = "Example:\n  vaultemort get /app/DB_URL")]
     Get { path: String },
