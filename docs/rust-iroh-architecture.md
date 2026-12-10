@@ -182,7 +182,9 @@ This is equivalent to `publish --delete /app/OLD_SECRET`.
 
 | Action | Example | Description |
 | --- | --- | --- |
+| `secrets` | `vaultemort secrets` | List readable secret paths from the accepted local vault without decrypting values. |
 | `get` | `vaultemort get /app/TOKEN` | Decrypt a secret from the accepted local vault and write it to stdout. |
+| `get --sync` | `vaultemort get --sync --peers <SEED_ID> /app/TOKEN` | Synchronize the local replica once with a peer, then read the secret. |
 | `run` | `vaultemort run /app/ 'node server.js'` | Preserve existing behavior: export readable secrets and restart when effective values change; synchronization runs separately. |
 
 Pipe a secret into another command's stdin:

@@ -53,11 +53,14 @@ vaultemort publish \
 vaultemort generate-member-id --add-to /app/
 # -> pass the printed VAULTEMORT_TOKEN (<MEMBER_TOKEN>) to the target node
 
-# 3. Update or delete secrets (connected members receive changes automatically)
+# 3. List readable secret paths (values are not printed)
+vaultemort secrets
+
+# 4. Update or delete secrets (connected members receive changes automatically)
 vaultemort publish --set /app/API_KEY "secret-2"
 vaultemort delete /app/API_KEY
 
-# 4. Manage member grants (revoking re-encrypts secrets for remaining readers)
+# 5. Manage member grants (revoking re-encrypts secrets for remaining readers)
 vaultemort members
 vaultemort add-member /app/ <MEMBER_ID>
 vaultemort remove-member /app/ <MEMBER_ID>
@@ -83,9 +86,13 @@ vaultemort agent /app/ -- ./my-app
 vaultemort agent --sync interval --interval 5m /app/ -- ./my-app
 
 # Or sync the local replica without running an app
+# (prints its node id and vault id, then each peer it synced with)
 vaultemort agent
 
 # 2. One-shot sync and read (ideal for CI / GitHub Actions)
+vaultemort get --sync --peers <SEED_ID> /app/DB_URL
+
+# Or sync once and read from the local replica later
 vaultemort sync --peers <SEED_ID>
 vaultemort get /app/DB_URL
 
