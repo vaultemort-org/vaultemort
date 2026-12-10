@@ -127,7 +127,7 @@ async fn dispatch(cli: Cli, operations: Vec<Operation>) -> UsecaseResult<i32> {
             println!("published {}", publication.version);
         }
         Command::Secrets => {
-            let params = list_secrets::RawParams { directory, token };
+            let params = list_secret_paths::RawParams { directory, token };
             let paths = list_secret_paths_usecase(params).await?;
             for path in paths {
                 println!("{path}");

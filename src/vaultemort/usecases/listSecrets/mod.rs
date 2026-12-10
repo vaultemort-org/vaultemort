@@ -14,8 +14,7 @@ use validator::parse_params;
 
 pub use crate::utils::error::{Rejection as ParamError, UsecaseError};
 pub type UsecaseResult = crate::utils::error::UsecaseResult<VaultSecrets>;
-pub type PathsResult = crate::utils::error::UsecaseResult<Vec<String>>;
-pub use main::{list_secret_paths_usecase, list_secrets_usecase};
+pub use main::list_secrets_usecase;
 pub use validator::RawParams;
 
 #[derive(Clone, PartialEq, Eq)]

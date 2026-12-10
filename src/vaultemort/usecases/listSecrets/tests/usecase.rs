@@ -40,14 +40,6 @@ async fn lists_only_secrets_readable_by_the_caller() {
     .unwrap();
     assert_eq!(member_view.secrets.len(), 1);
     assert_eq!(member_view.secrets["/app/DB_URL"], b"postgres://app");
-
-    let member_paths = list_secret_paths_usecase(RawParams {
-        directory: reader.state.directory.clone(),
-        token: reader.state.token.clone(),
-    })
-    .await
-    .unwrap();
-    assert_eq!(member_paths, vec!["/app/DB_URL"]);
 }
 
 #[tokio::test]

@@ -22,7 +22,7 @@ use vaultemort::{
         get_secret::{self, get_secret_usecase},
         list_admins::{self, list_admins_usecase},
         list_members::{self, list_members_usecase},
-        list_secrets::{self, list_secret_paths_usecase},
+        list_secret_paths::{self, list_secret_paths_usecase},
         publish_vault::{self, Operation, publish_vault_usecase},
         remove_admin::{self, remove_admin_usecase},
         remove_member::{self, remove_member_usecase},

@@ -14,6 +14,8 @@ pub mod get_secret;
 pub mod list_admins;
 #[path = "listMembers/mod.rs"]
 pub mod list_members;
+#[path = "listSecretPaths/mod.rs"]
+pub mod list_secret_paths;
 #[path = "listSecrets/mod.rs"]
 pub mod list_secrets;
 #[path = "publishVault/mod.rs"]
