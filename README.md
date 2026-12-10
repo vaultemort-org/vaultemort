@@ -14,7 +14,7 @@ Root is the pinned trust anchor embedded in every node's token. Use it only to b
 
 ```sh
 # 1. Generate the root identity (outputs ID and VAULTEMORT_TOKEN)
-vaultemort generate-admin-id
+vaultemort generate-admin
 
 export VAULTEMORT_TOKEN="<ROOT_TOKEN>"
 export VAULTEMORT_DIR="./vault"
@@ -23,7 +23,7 @@ export VAULTEMORT_DIR="./vault"
 vaultemort publish
 
 # 3. Create a rotatable admin identity (inherits root + mesh topic)
-vaultemort generate-admin-id
+vaultemort generate-admin
 # -> save the printed ID as <ADMIN_ID> and VAULTEMORT_TOKEN as <ADMIN_TOKEN>
 
 # 4. Enroll the admin

@@ -119,7 +119,7 @@ definition; there are no role-specific read/write tickets.
 | --- | --- | --- |
 | `generate-member-id` | `vaultemort generate-member-id` | Generate an age identity and a token containing the configured root addresses. |
 | `generate-member-id --add-to` | `vaultemort generate-member-id --add-to /app/` | Generate a member and grant path access; requires root/admin authorization. |
-| `generate-admin-id` | `vaultemort generate-admin-id` | Proposed: generate an Ethereum private key/address and age identity; registration requires root authorization. |
+| `generate-admin` | `vaultemort generate-admin` | Proposed: generate an Ethereum private key/address and age identity; registration requires root authorization. |
 
 ### Admins
 

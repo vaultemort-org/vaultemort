@@ -21,9 +21,9 @@ ENVIRONMENT:
 
 EXAMPLES:
   # 1. Root: create root identity, initialize vault, enroll a rotatable admin
-  vaultemort generate-admin-id
+  vaultemort generate-admin
   VAULTEMORT_TOKEN=<ROOT_TOKEN> vaultemort publish
-  VAULTEMORT_TOKEN=<ROOT_TOKEN> vaultemort generate-admin-id
+  VAULTEMORT_TOKEN=<ROOT_TOKEN> vaultemort generate-admin
   VAULTEMORT_TOKEN=<ROOT_TOKEN> vaultemort add-admin <ADMIN_ID>
 
   # 2. Admin: publish secrets and create a member granted access to /app/
@@ -65,9 +65,9 @@ pub(super) enum Command {
     /// Generate a root identity (no token) or a delegated admin identity (with token).
     #[command(after_help = "\
 Examples:
-  vaultemort generate-admin-id
-  VAULTEMORT_TOKEN=<ROOT_TOKEN> vaultemort generate-admin-id")]
-    GenerateAdminId,
+  vaultemort generate-admin
+  VAULTEMORT_TOKEN=<ROOT_TOKEN> vaultemort generate-admin")]
+    GenerateAdmin,
 
     /// Generate a node identity sharing the configured root and mesh topic.
     #[command(after_help = "\

@@ -35,10 +35,10 @@ async fn dispatch(cli: Cli, operations: Vec<Operation>) -> UsecaseResult<i32> {
     let token = env::var("VAULTEMORT_TOKEN").ok();
 
     match cli.command {
-        Command::GenerateAdminId => {
+        Command::GenerateAdmin => {
             let peers = network.peers.into_iter().map(|addr| addr.id).collect();
-            let params = generate_admin_id::RawParams { token, peers };
-            let admin = generate_admin_id_usecase(params)?;
+            let params = generate_admin::RawParams { token, peers };
+            let admin = generate_admin_usecase(params)?;
             print_member(&admin);
         }
         Command::GenerateMemberId { add_to } => {

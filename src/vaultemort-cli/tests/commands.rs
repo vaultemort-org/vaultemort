@@ -42,7 +42,7 @@ fn fields(text: &str) -> BTreeMap<String, String> {
 fn mixed_publish_flags_preserve_order_and_get_preserves_bytes() {
     let dir = tempdir().unwrap();
     let dir = dir.path();
-    let root = identity(cli(dir, &BTreeMap::new(), &["generate-admin-id"]));
+    let root = identity(cli(dir, &BTreeMap::new(), &["generate-admin"]));
     let worker = identity(cli(dir, &root, &["generate-member-id"]));
     let worker_id = &worker["ID"];
     success(cli(
@@ -94,7 +94,7 @@ fn mixed_publish_flags_preserve_order_and_get_preserves_bytes() {
 #[test]
 fn reports_the_broadcast_result_even_if_the_commit_succeeded() {
     let dir = tempdir().unwrap();
-    let root = identity(cli(dir.path(), &BTreeMap::new(), &["generate-admin-id"]));
+    let root = identity(cli(dir.path(), &BTreeMap::new(), &["generate-admin"]));
     let first = success(cli(dir.path(), &root, &["publish"]));
     assert!(first.starts_with("published "));
 
@@ -164,7 +164,7 @@ fn invalid_schedule_is_a_parameter_error_and_shutdown_preserves_the_shell_exit_s
     use std::time::{Duration, Instant};
     let dir = tempdir().unwrap();
     let dir = dir.path();
-    let root = identity(cli(dir, &BTreeMap::new(), &["generate-admin-id"]));
+    let root = identity(cli(dir, &BTreeMap::new(), &["generate-admin"]));
     let invalid = cli(
         dir,
         &root,
@@ -197,7 +197,7 @@ fn invalid_schedule_is_a_parameter_error_and_shutdown_preserves_the_shell_exit_s
 fn secrets_lists_sorted_readable_paths_without_values() {
     let dir = tempdir().unwrap();
     let dir = dir.path();
-    let root = identity(cli(dir, &BTreeMap::new(), &["generate-admin-id"]));
+    let root = identity(cli(dir, &BTreeMap::new(), &["generate-admin"]));
     let worker = identity(cli(dir, &root, &["generate-member-id"]));
     let worker_id = &worker["ID"];
 
