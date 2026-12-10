@@ -19,6 +19,7 @@ pub struct RawParams {
     pub directory: PathBuf,
     pub network: NetworkConfig,
     pub operations: Vec<Operation>,
+    pub expected_version: Option<VaultVersion>,
 }
 
 pub(super) struct Params {
@@ -33,6 +34,10 @@ pub(super) async fn parse_params(raw_params: RawParams) -> Result<Params> {
 
     let vault = vault::open_or_create(&raw_params.directory, admin).await?;
     vault::require_admin(&vault)?;
+
+    if let Some(expected_version) = raw_params.expected_version {
+        vault::require_version(&vault, expected_version)?;
+    }
 
     Ok(Params {
         vault,

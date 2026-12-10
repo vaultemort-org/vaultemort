@@ -2,7 +2,7 @@ mod main;
 mod validator;
 
 use crate::{
-    NetworkConfig,
+    NetworkConfig, VaultVersion,
     repositories::{
         member, secret,
         vault::{self, Vault},

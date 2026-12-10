@@ -9,6 +9,7 @@ async fn rejects_bad_credentials_before_opening_a_publication_draft() {
         token: state.token.clone(),
         network: state.network.clone(),
         operations: vec![],
+        expected_version: None,
     };
     let valid = params(&state);
     state.token = Some("invalid".into());
@@ -36,6 +37,7 @@ async fn checks_each_operation_in_the_batch() {
         token: root.token.clone(),
         network: root.network.clone(),
         operations: vec![Operation::Set("/app/KEY".into(), "first".into()), last],
+        expected_version: None,
     };
     for (operation, error) in [
         (

@@ -78,7 +78,7 @@ pub(crate) fn topic_vault_id(topic: &MeshTopic) -> String {
     hasher.finalize().to_hex().to_string()
 }
 
-pub(crate) fn parse_token(token: Option<&str>) -> Result<Member> {
+pub fn parse_token(token: Option<&str>) -> Result<Member> {
     let token = token.ok_or_else(|| anyhow!("missing node token"))?;
     let parts: Vec<&str> = token.split('.').collect();
     ensure!(

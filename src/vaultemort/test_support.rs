@@ -74,6 +74,7 @@ pub(crate) async fn publish(state: &TestVault, operations: Vec<Operation>) -> Pu
         token: state.token.clone(),
         network: state.network.clone(),
         operations,
+        expected_version: None,
     })
     .await
     {
@@ -96,6 +97,7 @@ pub(crate) async fn publish_pending(state: &TestVault, operations: Vec<Operation
         token: state.token,
         network: state.network,
         operations,
+        expected_version: None,
     })
     .await;
     drop(lease);
