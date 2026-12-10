@@ -1,4 +1,7 @@
 use super::*;
+use anyhow::Context;
+use iroh_docs::engine::LiveEvent;
+use n0_future::StreamExt;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn retrieves_a_missing_blob_after_restart_without_a_new_document_entry() -> Result<()> {
@@ -122,21 +125,37 @@ async fn a_standalone_command_offers_its_entry_and_blob_to_a_reachable_peer() ->
     publish(&writer, vec![]).await;
     let owner = identity::parse_token(writer.token.as_deref())?;
     let (router, doc, blobs) = serve_topic(&owner.topic).await?;
+    let mut events = doc.subscribe().await?;
     doc.start_sync(vec![]).await?;
     writer.network.peers = vec![router.endpoint().addr()];
     publish(&writer, vec![]).await;
     let local = fs::read(dir.path().join("vaultemort.json"))?;
     let hash = Hash::new(&local);
+
     timeout(Duration::from_secs(5), async {
+        loop {
+            let event = events.next().await.context("peer event stream closed")??;
+            if let LiveEvent::InsertRemote { entry, .. } = event {
+                assert_eq!(
+                    entry.content_hash(),
+                    hash,
+                    "first offer must be the committed revision"
+                );
+                break;
+            }
+        }
+
         loop {
             if let Ok(bytes) = blobs.get_bytes(hash).await {
                 assert_eq!(bytes.as_ref(), local);
-                return;
+                return Ok::<(), anyhow::Error>(());
             }
+
             sleep(Duration::from_millis(25)).await;
         }
     })
-    .await?;
+    .await
+    .context("peer did not receive the committed entry and blob")??;
     router.shutdown().await?;
     Ok(())
 }
