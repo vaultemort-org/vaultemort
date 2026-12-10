@@ -34,8 +34,7 @@ EXAMPLES:
   VAULTEMORT_TOKEN=<MEMBER_TOKEN> vaultemort agent /app/ -- ./my-app
 
   # 4. CI / GitHub Actions: one-shot sync and read a single secret
-  VAULTEMORT_TOKEN=<MEMBER_TOKEN> vaultemort sync --peers <SEED_ID>
-  VAULTEMORT_TOKEN=<MEMBER_TOKEN> vaultemort get /app/DB_URL";
+  VAULTEMORT_TOKEN=<MEMBER_TOKEN> vaultemort get --sync --peers <SEED_ID> /app/DB_URL";
 
 #[derive(Parser)]
 #[command(
@@ -119,8 +118,16 @@ Examples:
     Secrets,
 
     /// Write the exact decrypted secret bytes from the local snapshot to stdout.
-    #[command(after_help = "Example:\n  vaultemort get /app/DB_URL")]
-    Get { path: String },
+    #[command(after_help = "\
+Examples:
+  vaultemort get /app/DB_URL
+  vaultemort get --sync --peers <SEED_ID> /app/DB_URL")]
+    Get {
+        /// Synchronize the local replica once with a peer before reading.
+        #[arg(long)]
+        sync: bool,
+        path: String,
+    },
 
     /// Run a shell command with readable secrets as env vars, restarting on local changes.
     #[command(after_help = "Example:\n  vaultemort run /app/ 'exec ./my-app'")]

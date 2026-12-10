@@ -140,7 +140,15 @@ async fn dispatch(cli: Cli, operations: Vec<Operation>) -> UsecaseResult<i32> {
                 println!("{path}");
             }
         }
-        Command::Get { path } => {
+        Command::Get { sync, path } => {
+            if sync {
+                let stop = sync_replica(directory.clone(), network, token.clone()).await?;
+
+                if stop.is_cancelled() {
+                    return Ok(STOPPED_BY_SIGNAL);
+                }
+            }
+
             let params = get_secret::RawParams {
                 directory,
                 token,
@@ -193,15 +201,7 @@ async fn dispatch(cli: Cli, operations: Vec<Operation>) -> UsecaseResult<i32> {
             return Ok(exit);
         }
         Command::Sync => {
-            let stop = shutdown_signal()?;
-            let params = sync_vault::RawParams {
-                directory,
-                network,
-                token,
-                shutdown: stop,
-                report: report_agent_event,
-            };
-            sync_vault_usecase(params).await?;
+            sync_replica(directory, network, token).await?;
         }
     }
 
@@ -209,6 +209,24 @@ async fn dispatch(cli: Cli, operations: Vec<Operation>) -> UsecaseResult<i32> {
 }
 
 // support
+async fn sync_replica(
+    directory: PathBuf,
+    network: NetworkConfig,
+    token: Option<String>,
+) -> UsecaseResult<CancellationToken> {
+    let stop = shutdown_signal()?;
+    let params = sync_vault::RawParams {
+        directory,
+        network,
+        token,
+        shutdown: stop.clone(),
+        report: report_agent_event,
+    };
+    sync_vault_usecase(params).await?;
+
+    Ok(stop)
+}
+
 fn write_stdout(bytes: &[u8]) -> anyhow::Result<()> {
     io::stdout().lock().write_all(bytes)?;
     Ok(())

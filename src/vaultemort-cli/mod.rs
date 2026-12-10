@@ -7,6 +7,7 @@ use clap::{CommandFactory, FromArgMatches};
 use std::{
     env,
     io::{self, Write},
+    path::PathBuf,
     process::ExitCode,
 };
 use tokio::signal::unix::{SignalKind, signal};
@@ -27,7 +28,7 @@ use vaultemort::{
         remove_admin::{self, remove_admin_usecase},
         remove_member::{self, remove_member_usecase},
         run_application::{self, run_application_usecase},
-        start_agent::{self, AgentEvent, SyncMode, start_agent_usecase},
+        start_agent::{self, AgentEvent, NetworkConfig, SyncMode, start_agent_usecase},
         sync_vault::{self, sync_vault_usecase},
     },
 };
