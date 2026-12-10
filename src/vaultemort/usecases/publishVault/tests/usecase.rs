@@ -53,6 +53,7 @@ async fn failed_batch_preserves_the_entire_previous_snapshot() {
             Operation::Set("/app/OK".into(), "secret".into()),
             Operation::Delete("/bad/../path".into()),
         ],
+        expected_version: None,
     })
     .await;
     assert!(matches!(result, Err(UsecaseError::InvalidParams(_))));
@@ -107,6 +108,7 @@ async fn rejects_a_bad_batch_before_opening_the_directory_or_checking_authority(
         token: issuer.token.clone(),
         network: issuer.network.clone(),
         operations: vec![Operation::Delete("relative".into())],
+        expected_version: None,
     };
 
     assert!(matches!(
@@ -126,4 +128,80 @@ async fn rejects_a_bad_batch_before_opening_the_directory_or_checking_authority(
         Err(UsecaseError::InvalidParams(ParamError::InvalidPath))
     ));
     assert_eq!(fs::read(vault).unwrap(), before);
+}
+
+#[tokio::test]
+async fn rejects_publish_when_expected_version_is_stale() {
+    let dir = tempdir().unwrap();
+    let state = root(dir.path());
+    let first = publish(&state, vec![Operation::Set("/app/A".into(), "1".into())]).await;
+
+    let stale_version = VaultVersion {
+        admins_version: first.admins_version,
+        version: 0,
+    };
+    let stale = publish_vault_usecase(RawParams {
+        directory: state.directory.clone(),
+        token: state.token.clone(),
+        network: state.network.clone(),
+        operations: vec![Operation::Set("/app/A".into(), "2".into())],
+        expected_version: Some(stale_version),
+    })
+    .await;
+
+    let Err(UsecaseError::Failure(error)) = stale else {
+        panic!("expected stale draft failure");
+    };
+    assert!(matches!(
+        error.downcast_ref::<crate::PublishError>(),
+        Some(crate::PublishError::StaleDraft)
+    ));
+
+    let current = publish_vault_usecase(RawParams {
+        directory: state.directory.clone(),
+        token: state.token.clone(),
+        network: state.network.clone(),
+        operations: vec![Operation::Set("/app/A".into(), "2".into())],
+        expected_version: Some(first.vault_version()),
+    })
+    .await;
+    assert!(current.is_ok());
+}
+
+#[tokio::test]
+async fn checks_expected_version_on_an_uninitialized_vault() {
+    let dir = tempdir().unwrap();
+    let state = root(dir.path());
+
+    let wrong_initial = publish_vault_usecase(RawParams {
+        directory: state.directory.clone(),
+        token: state.token.clone(),
+        network: state.network.clone(),
+        operations: vec![],
+        expected_version: Some(VaultVersion {
+            admins_version: 0,
+            version: 1,
+        }),
+    })
+    .await;
+    let Err(UsecaseError::Failure(error)) = wrong_initial else {
+        panic!("expected stale draft failure");
+    };
+    assert!(matches!(
+        error.downcast_ref::<crate::PublishError>(),
+        Some(crate::PublishError::StaleDraft)
+    ));
+
+    let zero_initial = publish_vault_usecase(RawParams {
+        directory: state.directory.clone(),
+        token: state.token.clone(),
+        network: state.network.clone(),
+        operations: vec![],
+        expected_version: Some(VaultVersion {
+            admins_version: 0,
+            version: 0,
+        }),
+    })
+    .await;
+    assert!(zero_initial.is_ok());
 }

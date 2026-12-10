@@ -54,18 +54,50 @@ pub(crate) async fn read_changed(
     .await
 }
 
-pub(crate) fn require_admin(vault: &Vault) -> Result<(), Rejection> {
+pub(crate) fn is_admin(vault: &Vault) -> bool {
     let id = identity::id(&vault.member);
     let is_enrolled_admin = vault
         .previous
         .as_ref()
         .is_some_and(|signed| signed.content.admins.contains(&id));
 
-    if !identity::is_root(&vault.member) && !is_enrolled_admin {
+    identity::is_root(&vault.member) || is_enrolled_admin
+}
+
+pub(crate) fn require_admin(vault: &Vault) -> Result<(), Rejection> {
+    if !is_admin(vault) {
         return Err(Rejection::Unauthorized);
     }
 
     Ok(())
+}
+
+pub(crate) fn id(vault: &Vault) -> String {
+    vault.content.vault_id.clone()
+}
+
+pub(crate) fn version(vault: &Vault) -> VaultVersion {
+    VaultVersion {
+        admins_version: vault.content.admins_version,
+        version: vault.content.version,
+    }
+}
+
+pub(crate) fn require_version(vault: &Vault, expected: VaultVersion) -> Result<()> {
+    let current = version(vault);
+    let is_expected = current == expected;
+    ensure!(is_expected, PublishError::StaleDraft);
+    Ok(())
+}
+
+pub(crate) fn status(vault: &Vault) -> VaultStatus {
+    VaultStatus {
+        vault_id: id(vault),
+        version: version(vault),
+        secret_count: vault.content.secrets.len(),
+        admin_count: vault.content.admins.len(),
+        is_admin: is_admin(vault),
+    }
 }
 
 pub(crate) async fn commit(vault: Vault, network: &NetworkConfig) -> Result<Publication> {
@@ -83,6 +115,7 @@ pub(crate) async fn publish(draft: SignedDraft, network: &NetworkConfig) -> Resu
         member,
         base,
         bytes,
+        admins_version,
         version,
     } = draft;
 
@@ -114,6 +147,7 @@ pub(crate) async fn publish(draft: SignedDraft, network: &NetworkConfig) -> Resu
         .map_err(|source| PublishError::Broadcast { version, source })?;
 
     Ok(Publication {
+        admins_version,
         version,
         vault_id: identity::vault_id(&member),
     })
@@ -258,6 +292,7 @@ fn seal(mut vault: Vault) -> Result<SignedDraft> {
         member: vault.member,
         base: vault.revision,
         bytes,
+        admins_version: signed.content.admins_version,
         version: signed.content.version,
     })
 }

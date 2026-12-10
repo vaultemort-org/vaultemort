@@ -18,7 +18,8 @@ use std::{
 
 pub(super) use main::supersedes;
 pub(crate) use main::{
-    accept_publication, check_topic, commit, open, open_or_create, read_changed, require_admin,
+    accept_publication, check_topic, commit, id, open, open_or_create, read_changed, require_admin,
+    require_version, status, version,
 };
 
 pub(crate) struct Vault {
@@ -35,12 +36,38 @@ pub(crate) struct SignedDraft {
     member: Member,
     base: Option<PathBuf>,
     bytes: Vec<u8>,
+    admins_version: u64,
     version: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct VaultVersion {
+    pub admins_version: u64,
+    pub version: u64,
 }
 
 pub struct Publication {
     pub vault_id: String,
+    pub admins_version: u64,
     pub version: u64,
+}
+
+impl Publication {
+    pub fn vault_version(&self) -> VaultVersion {
+        VaultVersion {
+            admins_version: self.admins_version,
+            version: self.version,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VaultStatus {
+    pub vault_id: String,
+    pub version: VaultVersion,
+    pub secret_count: usize,
+    pub admin_count: usize,
+    pub is_admin: bool,
 }
 
 #[derive(Debug, thiserror::Error)]

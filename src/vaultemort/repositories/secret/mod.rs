@@ -15,7 +15,7 @@ use std::{
 };
 
 pub(super) use main::changed_environment;
-pub(crate) use main::{delete, get, read, set};
+pub(crate) use main::{delete, get, list, list_paths, read, set};
 
 pub(crate) enum ReadableSecret {
     Staged(Vec<u8>),

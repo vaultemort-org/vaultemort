@@ -14,6 +14,10 @@ pub mod get_secret;
 pub mod list_admins;
 #[path = "listMembers/mod.rs"]
 pub mod list_members;
+#[path = "listSecretPaths/mod.rs"]
+pub mod list_secret_paths;
+#[path = "listSecrets/mod.rs"]
+pub mod list_secrets;
 #[path = "publishVault/mod.rs"]
 pub mod publish_vault;
 #[path = "removeAdmin/mod.rs"]
@@ -26,3 +30,5 @@ pub mod run_application;
 pub mod start_agent;
 #[path = "syncVault/mod.rs"]
 pub mod sync_vault;
+#[path = "vaultStatus/mod.rs"]
+pub mod vault_status;

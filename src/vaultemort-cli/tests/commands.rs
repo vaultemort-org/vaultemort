@@ -192,3 +192,38 @@ fn invalid_schedule_is_a_parameter_error_and_shutdown_preserves_the_shell_exit_s
     kill(Pid::from_raw(child.id() as i32), Signal::SIGTERM).unwrap();
     assert_eq!(child.wait().unwrap().code(), Some(143));
 }
+
+#[test]
+fn secrets_lists_sorted_readable_paths_without_values() {
+    let dir = tempdir().unwrap();
+    let dir = dir.path();
+    let root = identity(cli(dir, &BTreeMap::new(), &["generate-admin-id"]));
+    let worker = identity(cli(dir, &root, &["generate-member-id"]));
+    let worker_id = &worker["ID"];
+
+    success(cli(
+        dir,
+        &root,
+        &[
+            "publish",
+            "--set",
+            "/other/SECRET",
+            "hidden-value",
+            "--set",
+            "/app/Z_KEY",
+            "z-value",
+            "--set",
+            "/app/A_KEY",
+            "a-value",
+            "--add-member",
+            "/app/",
+            worker_id,
+        ],
+    ));
+
+    let admin_output = success(cli(dir, &root, &["secrets"]));
+    assert_eq!(admin_output, "/app/A_KEY\n/app/Z_KEY\n/other/SECRET\n");
+
+    let member_output = success(cli(dir, &worker, &["secrets"]));
+    assert_eq!(member_output, "/app/A_KEY\n/app/Z_KEY\n");
+}

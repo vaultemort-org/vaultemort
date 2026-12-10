@@ -31,6 +31,34 @@ pub(crate) fn get(vault: &Vault, path: &str) -> Result<ReadableSecret> {
     })
 }
 
+pub(crate) fn list(vault: &Vault) -> Result<BTreeMap<String, Vec<u8>>> {
+    let id = identity::id(&vault.member);
+    let mut secrets = BTreeMap::new();
+
+    for (path, ciphertext) in &vault.content.secrets {
+        let is_recipient = vault_utils::recipients(&vault.content, path).contains(&id);
+        if !is_recipient {
+            continue;
+        }
+
+        let value = encryption::decrypt(ciphertext, &vault.member.secret_key)?;
+        secrets.insert(path.clone(), value);
+    }
+
+    Ok(secrets)
+}
+
+pub(crate) fn list_paths(vault: &Vault) -> Vec<String> {
+    let id = identity::id(&vault.member);
+    vault
+        .content
+        .secrets
+        .keys()
+        .filter(|path| vault_utils::recipients(&vault.content, path).contains(&id))
+        .cloned()
+        .collect()
+}
+
 pub(crate) fn set(vault: &mut Vault, path: String, value: Vec<u8>) {
     vault.staged_secrets.insert(path, value);
 }

@@ -9,5 +9,5 @@ pub use utils::identity::{self, Member, MeshTopic};
 pub use utils::vault::{SignedVault, VaultContent};
 
 pub use repositories::mesh::NetworkConfig;
-pub use repositories::vault::PublishError;
+pub use repositories::vault::{PublishError, VaultVersion};
 pub use utils::mesh::DEFAULT_PROBE_PORT;

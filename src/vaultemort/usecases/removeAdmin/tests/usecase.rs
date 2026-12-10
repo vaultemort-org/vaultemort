@@ -56,6 +56,7 @@ async fn removing_an_admin_revokes_signing_and_reading_but_never_a_pinned_root()
         token: admin.state.token.clone(),
         network: admin.state.network.clone(),
         operations: vec![],
+        expected_version: None,
     };
     assert!(matches!(
         publish_vault_usecase(attempt).await,
