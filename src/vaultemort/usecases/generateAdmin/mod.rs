@@ -10,7 +10,7 @@ use validator::parse_params;
 
 pub use crate::utils::error::{Rejection as ParamError, UsecaseError};
 pub type UsecaseResult = crate::utils::error::UsecaseResult<Member>;
-pub use main::generate_admin_id_usecase;
+pub use main::generate_admin_usecase;
 pub use validator::RawParams;
 
 #[cfg(test)]

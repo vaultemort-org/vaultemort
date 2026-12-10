@@ -24,6 +24,7 @@ mod tests {
         publish_vault::Operation,
         start_agent::{self, SyncMode, start_agent_usecase},
     };
+    use crate::utils::identity;
     use std::time::Duration;
     use tempfile::tempdir;
     use tokio::{sync::mpsc, time::timeout};

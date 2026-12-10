@@ -136,18 +136,28 @@ async fn connect_sync_and_disconnect(
     .await?;
     let _session = lease.context("another mesh session is broadcasting")?;
 
-    let opening = net::open(
+    if shutdown.is_cancelled() {
+        return Ok(());
+    }
+
+    // Opening the persistent blob store is not cancellation-safe. Finish opening
+    // so shutdown can close the router before another session reuses the store.
+    let mut mesh = net::open(
         &agent.directory,
         agent.member.secret_key.clone(),
         &agent.member.topic,
         &agent.network,
-    );
-    let mut mesh = tokio::select! {
-        _ = shutdown.cancelled() => return Ok(()),
-        result = opening => result?,
-    };
+    )
+    .await?;
 
-    report(AgentEvent::Listening(net::address(&mesh)));
+    if shutdown.is_cancelled() {
+        return net::close(mesh).await;
+    }
+
+    report(AgentEvent::Listening {
+        address: net::address(&mesh),
+        vault_id: identity::vault_id(&agent.member),
+    });
 
     let deadline = async {
         match agent.schedule {
@@ -186,6 +196,7 @@ async fn watch_document(
 
     let mut inspected_peer_selection = false;
     let mut synced_with_peer = false;
+    let mut last_verified_hash = None;
 
     loop {
         tokio::select! {
@@ -201,11 +212,13 @@ async fn watch_document(
                             continue;
                         }
 
+                        report(AgentEvent::Synced(sync.peer));
                         inspected_peer_selection = true;
                         net::remember_peer(&mut peers, directory, mesh, sync.peer).await?;
                         let published =
                             publish_newer_local_vault(directory, &agent.member, mesh).await?;
                         synced_with_peer = !published;
+                        last_verified_hash = None;
                     }
                     LiveEvent::ContentReady { .. }
                     | LiveEvent::InsertRemote { .. }
@@ -242,14 +255,24 @@ async fn watch_document(
         let acceptable =
             check_selected(&mut tracker, directory, &agent.member, mesh, report_retry).await?;
 
-        let synced_and_accepted = synced_with_peer && acceptable;
-        if !synced_and_accepted {
+        if !acceptable {
+            last_verified_hash = None;
+            continue;
+        }
+
+        if !synced_with_peer {
             continue;
         }
 
         if !*verified.borrow() {
             verified.send_replace(true);
+        }
+
+        let accepted_hash = tracker.checked.as_ref().map(|(hash, _, _)| *hash);
+
+        if accepted_hash != last_verified_hash {
             report(AgentEvent::Verified);
+            last_verified_hash = accepted_hash;
         }
 
         if matches!(agent.schedule, Schedule::Interval(_) | Schedule::Once) {

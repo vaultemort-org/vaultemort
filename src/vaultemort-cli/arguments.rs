@@ -21,9 +21,9 @@ ENVIRONMENT:
 
 EXAMPLES:
   # 1. Root: create root identity, initialize vault, enroll a rotatable admin
-  vaultemort generate-admin-id
+  vaultemort generate-admin
   VAULTEMORT_TOKEN=<ROOT_TOKEN> vaultemort publish
-  VAULTEMORT_TOKEN=<ROOT_TOKEN> vaultemort generate-admin-id
+  VAULTEMORT_TOKEN=<ROOT_TOKEN> vaultemort generate-admin
   VAULTEMORT_TOKEN=<ROOT_TOKEN> vaultemort add-admin <ADMIN_ID>
 
   # 2. Admin: publish secrets and create a member granted access to /app/
@@ -34,8 +34,7 @@ EXAMPLES:
   VAULTEMORT_TOKEN=<MEMBER_TOKEN> vaultemort agent /app/ -- ./my-app
 
   # 4. CI / GitHub Actions: one-shot sync and read a single secret
-  VAULTEMORT_TOKEN=<MEMBER_TOKEN> vaultemort sync --peers <SEED_ID>
-  VAULTEMORT_TOKEN=<MEMBER_TOKEN> vaultemort get /app/DB_URL";
+  VAULTEMORT_TOKEN=<MEMBER_TOKEN> vaultemort get --sync --peers <SEED_ID> /app/DB_URL";
 
 #[derive(Parser)]
 #[command(
@@ -57,7 +56,7 @@ pub(super) struct Cli {
     #[command(flatten)]
     pub network: NetworkOptions,
     #[command(subcommand)]
-    pub command: Command,
+    pub command: Option<Command>,
 }
 
 #[derive(Subcommand)]
@@ -65,9 +64,9 @@ pub(super) enum Command {
     /// Generate a root identity (no token) or a delegated admin identity (with token).
     #[command(after_help = "\
 Examples:
-  vaultemort generate-admin-id
-  VAULTEMORT_TOKEN=<ROOT_TOKEN> vaultemort generate-admin-id")]
-    GenerateAdminId,
+  vaultemort generate-admin
+  VAULTEMORT_TOKEN=<ROOT_TOKEN> vaultemort generate-admin")]
+    GenerateAdmin,
 
     /// Generate a node identity sharing the configured root and mesh topic.
     #[command(after_help = "\
@@ -119,8 +118,16 @@ Examples:
     Secrets,
 
     /// Write the exact decrypted secret bytes from the local snapshot to stdout.
-    #[command(after_help = "Example:\n  vaultemort get /app/DB_URL")]
-    Get { path: String },
+    #[command(after_help = "\
+Examples:
+  vaultemort get /app/DB_URL
+  vaultemort get --sync --peers <SEED_ID> /app/DB_URL")]
+    Get {
+        /// Synchronize the local replica once with a peer before reading.
+        #[arg(long)]
+        sync: bool,
+        path: String,
+    },
 
     /// Run a shell command with readable secrets as env vars, restarting on local changes.
     #[command(after_help = "Example:\n  vaultemort run /app/ 'exec ./my-app'")]

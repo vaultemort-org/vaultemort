@@ -119,7 +119,7 @@ definition; there are no role-specific read/write tickets.
 | --- | --- | --- |
 | `generate-member-id` | `vaultemort generate-member-id` | Generate an age identity and a token containing the configured root addresses. |
 | `generate-member-id --add-to` | `vaultemort generate-member-id --add-to /app/` | Generate a member and grant path access; requires root/admin authorization. |
-| `generate-admin-id` | `vaultemort generate-admin-id` | Proposed: generate an Ethereum private key/address and age identity; registration requires root authorization. |
+| `generate-admin` | `vaultemort generate-admin` | Proposed: generate an Ethereum private key/address and age identity; registration requires root authorization. |
 
 ### Admins
 
@@ -182,7 +182,9 @@ This is equivalent to `publish --delete /app/OLD_SECRET`.
 
 | Action | Example | Description |
 | --- | --- | --- |
+| `secrets` | `vaultemort secrets` | List readable secret paths from the accepted local vault without decrypting values. |
 | `get` | `vaultemort get /app/TOKEN` | Decrypt a secret from the accepted local vault and write it to stdout. |
+| `get --sync` | `vaultemort get --sync --peers <SEED_ID> /app/TOKEN` | Synchronize the local replica once with a peer, then read the secret. |
 | `run` | `vaultemort run /app/ 'node server.js'` | Preserve existing behavior: export readable secrets and restart when effective values change; synchronization runs separately. |
 
 Pipe a secret into another command's stdin:

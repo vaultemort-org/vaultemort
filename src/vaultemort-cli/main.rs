@@ -30,15 +30,22 @@ pub(super) async fn run() -> ExitCode {
 }
 
 async fn dispatch(cli: Cli, operations: Vec<Operation>) -> UsecaseResult<i32> {
+    let Some(command) = cli.command else {
+        Cli::command()
+            .print_long_help()
+            .map_err(anyhow::Error::from)?;
+        return Ok(0);
+    };
+
     let directory = cli.dir;
     let network = network_config(cli.network);
     let token = env::var("VAULTEMORT_TOKEN").ok();
 
-    match cli.command {
-        Command::GenerateAdminId => {
+    match command {
+        Command::GenerateAdmin => {
             let peers = network.peers.into_iter().map(|addr| addr.id).collect();
-            let params = generate_admin_id::RawParams { token, peers };
-            let admin = generate_admin_id_usecase(params)?;
+            let params = generate_admin::RawParams { token, peers };
+            let admin = generate_admin_usecase(params)?;
             print_member(&admin);
         }
         Command::GenerateMemberId { add_to } => {
@@ -133,7 +140,15 @@ async fn dispatch(cli: Cli, operations: Vec<Operation>) -> UsecaseResult<i32> {
                 println!("{path}");
             }
         }
-        Command::Get { path } => {
+        Command::Get { sync, path } => {
+            if sync {
+                let stop = sync_replica(directory.clone(), network, token.clone()).await?;
+
+                if stop.is_cancelled() {
+                    return Ok(STOPPED_BY_SIGNAL);
+                }
+            }
+
             let params = get_secret::RawParams {
                 directory,
                 token,
@@ -186,15 +201,7 @@ async fn dispatch(cli: Cli, operations: Vec<Operation>) -> UsecaseResult<i32> {
             return Ok(exit);
         }
         Command::Sync => {
-            let stop = shutdown_signal()?;
-            let params = sync_vault::RawParams {
-                directory,
-                network,
-                token,
-                shutdown: stop,
-                report: report_agent_event,
-            };
-            sync_vault_usecase(params).await?;
+            sync_replica(directory, network, token).await?;
         }
     }
 
@@ -202,6 +209,24 @@ async fn dispatch(cli: Cli, operations: Vec<Operation>) -> UsecaseResult<i32> {
 }
 
 // support
+async fn sync_replica(
+    directory: PathBuf,
+    network: NetworkConfig,
+    token: Option<String>,
+) -> UsecaseResult<CancellationToken> {
+    let stop = shutdown_signal()?;
+    let params = sync_vault::RawParams {
+        directory,
+        network,
+        token,
+        shutdown: stop.clone(),
+        report: report_agent_event,
+    };
+    sync_vault_usecase(params).await?;
+
+    Ok(stop)
+}
+
 fn write_stdout(bytes: &[u8]) -> anyhow::Result<()> {
     io::stdout().lock().write_all(bytes)?;
     Ok(())
@@ -251,7 +276,11 @@ fn shutdown_signal() -> anyhow::Result<CancellationToken> {
 
 fn report_agent_event(event: AgentEvent) {
     match event {
-        AgentEvent::Listening(address) => eprintln!("listening: {}", address.id),
+        AgentEvent::Listening { address, vault_id } => {
+            eprintln!("id: {}", address.id);
+            eprintln!("vault: {vault_id}");
+        }
+        AgentEvent::Synced(peer) => eprintln!("synced with: {peer}"),
         AgentEvent::Verified => eprintln!("peer synchronization verified"),
         AgentEvent::Retry(reason) => eprintln!("synchronization: {reason}"),
     }

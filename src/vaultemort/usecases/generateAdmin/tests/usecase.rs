@@ -7,7 +7,7 @@ fn new_signers_inherit_root_topic_and_peers_or_override_with_explicit_peers() {
     let seed_a = iroh::SecretKey::generate().public();
     let seed_b = iroh::SecretKey::generate().public();
 
-    let Ok(admin) = generate_admin_id_usecase(RawParams {
+    let Ok(admin) = generate_admin_usecase(RawParams {
         token: state.token.clone(),
         peers: vec![seed_a],
     }) else {
@@ -19,7 +19,7 @@ fn new_signers_inherit_root_topic_and_peers_or_override_with_explicit_peers() {
     assert!(!identity::is_root(&admin));
     assert_ne!(identity::id(&admin), identity::id(&owner));
 
-    let Ok(inherited) = generate_admin_id_usecase(RawParams {
+    let Ok(inherited) = generate_admin_usecase(RawParams {
         token: Some(identity::token(&admin)),
         peers: Vec::new(),
     }) else {
@@ -27,7 +27,7 @@ fn new_signers_inherit_root_topic_and_peers_or_override_with_explicit_peers() {
     };
     assert_eq!(inherited.peers, vec![seed_a]);
 
-    let Ok(overridden) = generate_admin_id_usecase(RawParams {
+    let Ok(overridden) = generate_admin_usecase(RawParams {
         token: Some(identity::token(&admin)),
         peers: vec![seed_b],
     }) else {
@@ -37,7 +37,7 @@ fn new_signers_inherit_root_topic_and_peers_or_override_with_explicit_peers() {
 
     state.token = Some("invalid".into());
     assert!(matches!(
-        generate_admin_id_usecase(RawParams {
+        generate_admin_usecase(RawParams {
             token: state.token.clone(),
             peers: Vec::new(),
         }),

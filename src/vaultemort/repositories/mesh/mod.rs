@@ -14,7 +14,7 @@ use crate::{
     },
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use iroh::EndpointAddr;
+use iroh::{EndpointAddr, EndpointId};
 use iroh_blobs::Hash;
 use iroh_docs::engine::LiveEvent;
 use n0_future::StreamExt;
@@ -44,7 +44,11 @@ pub(crate) enum Schedule {
 }
 
 pub enum AgentEvent {
-    Listening(EndpointAddr),
+    Listening {
+        address: EndpointAddr,
+        vault_id: String,
+    },
+    Synced(EndpointId),
     Verified,
     Retry(String),
 }

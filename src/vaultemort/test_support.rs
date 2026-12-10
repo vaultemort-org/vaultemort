@@ -1,7 +1,7 @@
 use crate::{
     NetworkConfig, PublishError, UsecaseError,
     usecases::{
-        add_admin, generate_admin_id, get_secret,
+        add_admin, generate_admin, get_secret,
         publish_vault::{self, Operation, Publication},
     },
     utils::{error::Rejection, identity, storage},
@@ -32,7 +32,7 @@ pub(crate) fn rejection<T>(result: anyhow::Result<T>) -> Rejection {
 }
 
 pub(crate) fn root(directory: &Path) -> TestVault {
-    let admin = generate_admin_id::generate_admin_id_usecase(generate_admin_id::RawParams {
+    let admin = generate_admin::generate_admin_usecase(generate_admin::RawParams {
         token: None,
         peers: Vec::new(),
     })
@@ -53,7 +53,7 @@ pub(crate) fn root(directory: &Path) -> TestVault {
 }
 
 pub(crate) fn new_signer(state: &TestVault) -> Signer {
-    let admin = generate_admin_id::generate_admin_id_usecase(generate_admin_id::RawParams {
+    let admin = generate_admin::generate_admin_usecase(generate_admin::RawParams {
         token: state.token.clone(),
         peers: Vec::new(),
     })

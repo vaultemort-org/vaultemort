@@ -39,7 +39,7 @@ async fn verifies_a_peer_before_launch_and_restarts_only_for_effective_environme
                 network: writer.network,
                 shutdown: stop,
                 report: |event| {
-                    if let AgentEvent::Listening(peer) = event {
+                    if let AgentEvent::Listening { address: peer, .. } = event {
                         let _ = listening.send(peer);
                     }
                 },
@@ -130,6 +130,45 @@ async fn verifies_a_peer_before_launch_and_restarts_only_for_effective_environme
     assert_eq!(starts(&log), "first\nnext\n");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_replica_can_reopen_after_shutdown_during_store_initialization() {
+    let dir = tempdir().unwrap();
+    let state = root(dir.path());
+    let stop = CancellationToken::new();
+    let task = spawn(start_agent_usecase(agent_request(
+        &state,
+        stop.clone(),
+        |_| {},
+    )));
+    timeout(Duration::from_secs(10), async {
+        while !dir.path().join(".vaultemort/blobs").exists() {
+            sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .unwrap();
+    stop.cancel();
+    assert_eq!(task.await.unwrap().unwrap(), 0);
+
+    let stop = CancellationToken::new();
+    let (listening, mut events) = mpsc::unbounded_channel();
+    let task = spawn(start_agent_usecase(agent_request(
+        &state,
+        stop.clone(),
+        move |event| {
+            if matches!(event, AgentEvent::Listening { .. }) {
+                let _ = listening.send(());
+            }
+        },
+    )));
+    timeout(Duration::from_secs(10), events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    stop.cancel();
+    assert_eq!(task.await.unwrap().unwrap(), 0);
+}
+
 #[tokio::test]
 async fn enforces_one_agent_and_one_vault_per_directory() {
     let dir = tempdir().unwrap();
@@ -139,7 +178,7 @@ async fn enforces_one_agent_and_one_vault_per_directory() {
     cancelled.cancel();
     let (listening, mut events) = mpsc::unbounded_channel();
     let report = |event| {
-        if matches!(event, AgentEvent::Listening(_)) {
+        if matches!(event, AgentEvent::Listening { .. }) {
             let _ = listening.send(());
         }
     };
