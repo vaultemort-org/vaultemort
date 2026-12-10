@@ -136,16 +136,23 @@ async fn connect_sync_and_disconnect(
     .await?;
     let _session = lease.context("another mesh session is broadcasting")?;
 
-    let opening = net::open(
+    if shutdown.is_cancelled() {
+        return Ok(());
+    }
+
+    // Opening the persistent blob store is not cancellation-safe. Finish opening
+    // so shutdown can close the router before another session reuses the store.
+    let mut mesh = net::open(
         &agent.directory,
         agent.member.secret_key.clone(),
         &agent.member.topic,
         &agent.network,
-    );
-    let mut mesh = tokio::select! {
-        _ = shutdown.cancelled() => return Ok(()),
-        result = opening => result?,
-    };
+    )
+    .await?;
+
+    if shutdown.is_cancelled() {
+        return net::close(mesh).await;
+    }
 
     report(AgentEvent::Listening {
         address: net::address(&mesh),
