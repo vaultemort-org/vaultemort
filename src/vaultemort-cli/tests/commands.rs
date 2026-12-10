@@ -149,6 +149,12 @@ fn shows_binary_version_help_and_rejects_an_unsupported_network_flag() {
         format!("vaultemort {}", env!("CARGO_PKG_VERSION"))
     );
     assert!(success(cli(dir.path(), &env, &["--help"])).contains("EXAMPLES:"));
+    let without_arguments = Command::new(env!("CARGO_BIN_EXE_vaultemort"))
+        .env("VAULTEMORT_DIR", dir.path())
+        .output()
+        .unwrap();
+    let help = success(without_arguments);
+    assert!(help.contains("Commands:") && help.contains("EXAMPLES:"));
     assert!(success(cli(dir.path(), &env, &["help", "agent"])).contains("--peers"));
     let unknown = cli(dir.path(), &env, &["agent", "--made-up"]);
     assert_eq!(unknown.status.code(), Some(2));

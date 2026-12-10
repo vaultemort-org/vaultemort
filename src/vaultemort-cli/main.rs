@@ -30,11 +30,18 @@ pub(super) async fn run() -> ExitCode {
 }
 
 async fn dispatch(cli: Cli, operations: Vec<Operation>) -> UsecaseResult<i32> {
+    let Some(command) = cli.command else {
+        Cli::command()
+            .print_long_help()
+            .map_err(anyhow::Error::from)?;
+        return Ok(0);
+    };
+
     let directory = cli.dir;
     let network = network_config(cli.network);
     let token = env::var("VAULTEMORT_TOKEN").ok();
 
-    match cli.command {
+    match command {
         Command::GenerateAdmin => {
             let peers = network.peers.into_iter().map(|addr| addr.id).collect();
             let params = generate_admin::RawParams { token, peers };

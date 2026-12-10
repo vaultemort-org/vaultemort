@@ -55,10 +55,10 @@ fn parses_simple_duration_units_and_rejects_invalid_ones() {
     assert_eq!(network.check_timeout, Duration::from_millis(500));
     assert!(matches!(
         parsed.command,
-        Command::Agent {
+        Some(Command::Agent {
             interval: Some(d),
             ..
-        } if d == Duration::from_secs(120)
+        }) if d == Duration::from_secs(120)
     ));
 
     for invalid in ["10", "5x", "-1s", ""] {
