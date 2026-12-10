@@ -251,7 +251,11 @@ fn shutdown_signal() -> anyhow::Result<CancellationToken> {
 
 fn report_agent_event(event: AgentEvent) {
     match event {
-        AgentEvent::Listening(address) => eprintln!("listening: {}", address.id),
+        AgentEvent::Listening { address, vault_id } => {
+            eprintln!("id: {}", address.id);
+            eprintln!("vault: {vault_id}");
+        }
+        AgentEvent::Synced(peer) => eprintln!("synced with: {peer}"),
         AgentEvent::Verified => eprintln!("peer synchronization verified"),
         AgentEvent::Retry(reason) => eprintln!("synchronization: {reason}"),
     }

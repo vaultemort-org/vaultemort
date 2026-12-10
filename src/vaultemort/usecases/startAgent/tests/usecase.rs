@@ -39,7 +39,7 @@ async fn verifies_a_peer_before_launch_and_restarts_only_for_effective_environme
                 network: writer.network,
                 shutdown: stop,
                 report: |event| {
-                    if let AgentEvent::Listening(peer) = event {
+                    if let AgentEvent::Listening { address: peer, .. } = event {
                         let _ = listening.send(peer);
                     }
                 },
@@ -139,7 +139,7 @@ async fn enforces_one_agent_and_one_vault_per_directory() {
     cancelled.cancel();
     let (listening, mut events) = mpsc::unbounded_channel();
     let report = |event| {
-        if matches!(event, AgentEvent::Listening(_)) {
+        if matches!(event, AgentEvent::Listening { .. }) {
             let _ = listening.send(());
         }
     };

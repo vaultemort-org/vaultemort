@@ -24,7 +24,7 @@ async fn syncs_once_from_a_peer_and_exits() {
         network: owner.network.clone(),
         shutdown: seed_stop.clone(),
         report: move |event| {
-            if let AgentEvent::Listening(addr) = event {
+            if let AgentEvent::Listening { address: addr, .. } = event {
                 let _ = addr_tx.send(addr);
             }
         },
@@ -39,17 +39,34 @@ async fn syncs_once_from_a_peer_and_exits() {
         .unwrap()
         .unwrap();
 
+    let seed_id = seed_addr.id;
     let mut client_network = owner.network.clone();
     client_network.peers = vec![seed_addr];
+    let (reported, mut reports) = mpsc::unbounded_channel();
     let outcome = sync_vault_usecase(RawParams {
         token: worker.state.token.clone(),
         directory: client_dir.path().to_owned(),
         network: client_network,
         shutdown: CancellationToken::new(),
-        report: |_| (),
+        report: move |event| {
+            let _ = reported.send(event);
+        },
     })
     .await;
     assert!(outcome.is_ok(), "{outcome:?}");
+
+    let owner_member = identity::parse_token(owner.token.as_deref()).unwrap();
+    let mut listening_vault_ids = Vec::new();
+    let mut synced_peers = Vec::new();
+    while let Ok(event) = reports.try_recv() {
+        match event {
+            AgentEvent::Listening { vault_id, .. } => listening_vault_ids.push(vault_id),
+            AgentEvent::Synced(peer) => synced_peers.push(peer),
+            AgentEvent::Verified | AgentEvent::Retry(_) => (),
+        }
+    }
+    assert_eq!(listening_vault_ids, vec![identity::vault_id(&owner_member)]);
+    assert!(synced_peers.contains(&seed_id));
 
     let client_state = TestVault {
         directory: client_dir.path().to_owned(),
