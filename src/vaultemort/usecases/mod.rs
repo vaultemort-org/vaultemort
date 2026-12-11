@@ -12,6 +12,8 @@ pub mod generate_member_id;
 pub mod get_secret;
 #[path = "listAdmins/mod.rs"]
 pub mod list_admins;
+#[path = "listLabels/mod.rs"]
+pub mod list_labels;
 #[path = "listMembers/mod.rs"]
 pub mod list_members;
 #[path = "listSecretPaths/mod.rs"]

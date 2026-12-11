@@ -5,6 +5,8 @@ pub enum Operation {
     Delete(String),
     AddMember(String, String),
     RemoveMember(String, String),
+    SetLabel(String, String),
+    RemoveLabel(String),
 }
 
 pub(super) enum ValidatedOperation {
@@ -12,6 +14,8 @@ pub(super) enum ValidatedOperation {
     Delete(String),
     AddMember(String, EndpointId),
     RemoveMember(String, EndpointId),
+    SetLabel(EndpointId, String),
+    RemoveLabel(EndpointId),
 }
 
 pub struct RawParams {
@@ -76,6 +80,18 @@ fn validate_operations(operations: Vec<Operation>) -> Result<Vec<ValidatedOperat
                 }
                 let id = identity::parse_id(&id).map_err(|_| ParamError::InvalidId)?;
                 validated.push(ValidatedOperation::RemoveMember(prefix, id));
+            }
+            Operation::SetLabel(id, text) => {
+                let id = identity::parse_id(&id).map_err(|_| ParamError::InvalidId)?;
+                let trimmed = text.trim().to_owned();
+                if trimmed.is_empty() || trimmed.chars().count() > 80 {
+                    return Err(ParamError::InvalidLabel);
+                }
+                validated.push(ValidatedOperation::SetLabel(id, trimmed));
+            }
+            Operation::RemoveLabel(id) => {
+                let id = identity::parse_id(&id).map_err(|_| ParamError::InvalidId)?;
+                validated.push(ValidatedOperation::RemoveLabel(id));
             }
         }
     }

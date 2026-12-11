@@ -11,6 +11,7 @@ use crate::{
     },
 };
 use anyhow::{Result, ensure};
+use iroh::EndpointId;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -29,6 +30,7 @@ pub(crate) struct Vault {
     pub(super) member: Member,
     pub(super) content: VaultContent,
     pub(super) staged_secrets: BTreeMap<String, Vec<u8>>,
+    pub(super) staged_labels: Option<BTreeMap<EndpointId, String>>,
 }
 
 pub(crate) struct SignedDraft {
@@ -86,7 +88,6 @@ pub enum PublishError {
 use {
     super::{admin, member, secret},
     crate::usecases::{publish_vault::Operation, remove_admin},
-    iroh::EndpointId,
     main::{publish, sign},
     std::fs,
 };

@@ -244,6 +244,7 @@ fn load_vault(
         previous,
         revision: storage::active_revision(replica)?,
         staged_secrets: BTreeMap::new(),
+        staged_labels: None,
     })
 }
 
@@ -268,6 +269,14 @@ fn seal(mut vault: Vault) -> Result<SignedDraft> {
         )
         .map_err(|_| Rejection::UnreadableSecret)?;
 
+        vault_utils::decrypt_labels_with_changed_admins(
+            &vault.member,
+            &previous.content,
+            &vault.content,
+            &mut vault.staged_labels,
+        )
+        .map_err(|_| Rejection::Unauthorized)?;
+
         ensure!(
             !vault_utils::is_clock_behind(previous, &vault.content)?,
             Rejection::ClockBehind
@@ -277,6 +286,7 @@ fn seal(mut vault: Vault) -> Result<SignedDraft> {
     let signed = vault_utils::encrypt_and_sign(
         vault.content,
         vault.staged_secrets,
+        vault.staged_labels,
         &vault.member.secret_key,
         vault.previous,
     )?;
