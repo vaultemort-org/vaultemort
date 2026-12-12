@@ -50,6 +50,7 @@ fn mixed_publish_flags_preserve_order_and_get_preserves_bytes() {
         &root,
         &[
             "publish",
+            "--no-confirm",
             "--set",
             "/app/KEY",
             "old",
@@ -92,10 +93,40 @@ fn mixed_publish_flags_preserve_order_and_get_preserves_bytes() {
 }
 
 #[test]
+fn publish_requires_confirmation_by_default_but_keeps_the_local_commit() {
+    let dir = tempdir().unwrap();
+    let root = identity(cli(dir.path(), &BTreeMap::new(), &["generate-admin"]));
+    let result = cli(
+        dir.path(),
+        &root,
+        &[
+            "publish",
+            "--check-timeout",
+            "100ms",
+            "--mdns",
+            "false",
+            "--dns",
+            "false",
+            "--relay",
+            "disabled",
+            "--set",
+            "/KEY",
+            "kept",
+        ],
+    );
+
+    assert_eq!(result.status.code(), Some(1));
+    assert!(result.stdout.is_empty());
+    let error = String::from_utf8(result.stderr).unwrap();
+    assert!(error.contains("peer confirmation failed"), "{error}");
+    assert_eq!(success(cli(dir.path(), &root, &["get", "/KEY"])), "kept");
+}
+
+#[test]
 fn reports_the_broadcast_result_even_if_the_commit_succeeded() {
     let dir = tempdir().unwrap();
     let root = identity(cli(dir.path(), &BTreeMap::new(), &["generate-admin"]));
-    let first = success(cli(dir.path(), &root, &["publish"]));
+    let first = success(cli(dir.path(), &root, &["publish", "--no-confirm"]));
     assert!(first.starts_with("published "));
 
     let private = dir.path().join(".vaultemort");
@@ -108,6 +139,7 @@ fn reports_the_broadcast_result_even_if_the_commit_succeeded() {
             "--check-timeout",
             "50ms",
             "publish",
+            "--no-confirm",
             "--set",
             "/KEY",
             "kept",
@@ -177,7 +209,7 @@ fn invalid_schedule_is_a_parameter_error_and_shutdown_preserves_the_shell_exit_s
         &["agent", "--sync", "live", "--interval", "10s"],
     );
     assert_eq!(invalid.status.code(), Some(2));
-    success(cli(dir, &root, &["publish"]));
+    success(cli(dir, &root, &["publish", "--no-confirm"]));
     let mut child = Command::new(env!("CARGO_BIN_EXE_vaultemort"))
         .envs(&root)
         .current_dir(dir)
@@ -212,6 +244,7 @@ fn secrets_lists_sorted_readable_paths_without_values() {
         &root,
         &[
             "publish",
+            "--no-confirm",
             "--set",
             "/other/SECRET",
             "hidden-value",
@@ -263,6 +296,7 @@ fn agent_reports_its_identity_and_get_syncs_before_reading() {
         &root,
         &[
             "publish",
+            "--no-confirm",
             "--set",
             "/app/KEY",
             "from-seed",
@@ -338,7 +372,11 @@ fn get_sync_interrupted_by_a_signal_does_not_read_the_local_snapshot() {
         ("VAULTEMORT_MDNS".to_owned(), "false".to_owned()),
         ("VAULTEMORT_PROBE_PORT".to_owned(), "0".to_owned()),
     ]);
-    success(cli(dir, &root, &["publish", "--set", "/app/KEY", "local"]));
+    success(cli(
+        dir,
+        &root,
+        &["publish", "--no-confirm", "--set", "/app/KEY", "local"],
+    ));
     let unreachable_peer = identity(cli(dir, &BTreeMap::new(), &["generate-admin"]));
 
     let mut reader = Command::new(env!("CARGO_BIN_EXE_vaultemort"))

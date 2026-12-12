@@ -15,7 +15,10 @@ use iroh::EndpointId;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
+    sync::Arc,
 };
+
+use tokio_util::sync::CancellationToken;
 
 pub(super) use main::supersedes;
 pub(crate) use main::{
@@ -77,6 +80,12 @@ pub struct VaultStatus {
 pub enum PublishError {
     #[error("vault changed since this draft was opened")]
     StaleDraft,
+    #[error("committed {version}; peer confirmation failed")]
+    Unconfirmed {
+        version: u64,
+        #[source]
+        source: anyhow::Error,
+    },
     #[error("committed {version}; broadcast failed")]
     Broadcast {
         version: u64,

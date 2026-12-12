@@ -194,8 +194,10 @@ pub(super) async fn run() -> UsecaseResult<i32> {
             .await?
         }
 
-        Command::Publish(_) => {
+        Command::Publish(options) => {
             publish_vault_usecase(PublishVault {
+                confirm: !options.no_confirm,
+                report: report_agent_event,
                 directory,
                 token,
                 network,

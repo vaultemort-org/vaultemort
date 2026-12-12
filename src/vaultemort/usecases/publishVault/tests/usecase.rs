@@ -53,6 +53,8 @@ async fn failed_batch_preserves_the_entire_previous_snapshot() {
             Operation::Set("/app/OK".into(), "secret".into()),
             Operation::Delete("/bad/../path".into()),
         ],
+        confirm: false,
+        report: |_| {},
         expected_version: None,
     })
     .await;
@@ -108,6 +110,8 @@ async fn rejects_a_bad_batch_before_opening_the_directory_or_checking_authority(
         token: issuer.token.clone(),
         network: issuer.network.clone(),
         operations: vec![Operation::Delete("relative".into())],
+        confirm: false,
+        report: |_| {},
         expected_version: None,
     };
 
@@ -145,6 +149,8 @@ async fn rejects_publish_when_expected_version_is_stale() {
         token: state.token.clone(),
         network: state.network.clone(),
         operations: vec![Operation::Set("/app/A".into(), "2".into())],
+        confirm: false,
+        report: |_| {},
         expected_version: Some(stale_version),
     })
     .await;
@@ -162,6 +168,8 @@ async fn rejects_publish_when_expected_version_is_stale() {
         token: state.token.clone(),
         network: state.network.clone(),
         operations: vec![Operation::Set("/app/A".into(), "2".into())],
+        confirm: false,
+        report: |_| {},
         expected_version: Some(first.vault_version()),
     })
     .await;
@@ -178,6 +186,8 @@ async fn checks_expected_version_on_an_uninitialized_vault() {
         token: state.token.clone(),
         network: state.network.clone(),
         operations: vec![],
+        confirm: false,
+        report: |_| {},
         expected_version: Some(VaultVersion {
             admins_version: 0,
             version: 1,
@@ -197,6 +207,8 @@ async fn checks_expected_version_on_an_uninitialized_vault() {
         token: state.token.clone(),
         network: state.network.clone(),
         operations: vec![],
+        confirm: false,
+        report: |_| {},
         expected_version: Some(VaultVersion {
             admins_version: 0,
             version: 0,
@@ -204,4 +216,89 @@ async fn checks_expected_version_on_an_uninitialized_vault() {
     })
     .await;
     assert!(zero_initial.is_ok());
+}
+
+#[tokio::test]
+async fn confirmed_publish_serves_the_same_endpoint_past_the_announcement_window()
+-> anyhow::Result<()> {
+    let dir = tempdir()?;
+    let owner = root(&dir.path().join("owner"));
+    let peer = new_signer(&owner);
+
+    let (addresses, mut listening) = mpsc::unbounded_channel();
+    let publisher = publish_vault_usecase(RawParams {
+        confirm: true,
+        token: owner.token,
+        directory: owner.directory,
+        network: owner.network,
+        expected_version: None,
+        operations: vec![
+            Operation::Set("/app/KEY".into(), "new".into()),
+            Operation::AddMember("/app/".into(), peer.id),
+        ],
+        report: move |event| {
+            eprintln!("publisher: {event:?}");
+            if let AgentEvent::Listening { address, .. } = event {
+                addresses.send(address).unwrap();
+            }
+        },
+    });
+
+    let peer_dir = dir.path().join("peer");
+    let receiver = async {
+        let address = listening.recv().await.expect("publisher started");
+        sleep(Duration::from_millis(1500)).await;
+
+        let mut network = peer.state.network;
+        network.peers = vec![address];
+
+        sync_vault_usecase(sync_vault::RawParams {
+            confirm: None,
+            token: peer.state.token,
+            directory: peer_dir.clone(),
+            network,
+            shutdown: CancellationToken::new(),
+            report: |event| eprintln!("receiver: {event:?}"),
+        })
+        .await
+    };
+
+    let (publication, ()) = tokio::try_join!(publisher, receiver)?;
+    let received = fs::read(peer_dir.join("vaultemort.json"))?;
+
+    assert_eq!(iroh_blobs::Hash::new(&received), publication.hash);
+    assert!(listening.try_recv().is_err());
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_busy_agent_rejects_confirmed_publish_before_saving() -> anyhow::Result<()> {
+    use crate::utils::storage;
+
+    let dir = tempdir()?;
+    let owner = root(dir.path());
+    publish(&owner, vec![]).await;
+    let file = dir.path().join("vaultemort.json");
+    let before = fs::read(&file)?;
+    let _agent = storage::try_lease(&storage::lock(dir.path())?, "agent.lock")?.unwrap();
+
+    let result = publish_vault_usecase(RawParams {
+        confirm: true,
+        report: |_| {},
+        token: owner.token,
+        directory: owner.directory,
+        network: owner.network,
+        expected_version: None,
+        operations: vec![Operation::Set("/app/KEY".into(), "new".into())],
+    })
+    .await;
+
+    assert!(matches!(
+        result,
+        Err(UsecaseError::InvalidParams(ParamError::AgentRunning))
+    ));
+    assert_eq!(fs::read(file)?, before);
+
+    Ok(())
 }

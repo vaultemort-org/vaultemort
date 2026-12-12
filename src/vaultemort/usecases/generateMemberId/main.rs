@@ -10,7 +10,7 @@ pub async fn generate_member_id_usecase(raw_params: RawParams) -> UsecaseResult 
             registration.prefix,
             identity::id(&member),
         );
-        vault::commit(registration.vault, &registration.network)
+        vault::commit(registration.vault, &registration.network, None)
             .await
             .map_err(|error| with_committed_member(error, &member))?;
     }

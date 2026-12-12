@@ -9,7 +9,7 @@ ENVIRONMENT:
 EXAMPLES:
   # 1. Root: create root identity, initialize vault, enroll a rotatable admin
   vaultemort generate-admin
-  VAULTEMORT_TOKEN=<ROOT_TOKEN> vaultemort publish
+  VAULTEMORT_TOKEN=<ROOT_TOKEN> vaultemort publish --no-confirm
   VAULTEMORT_TOKEN=<ROOT_TOKEN> vaultemort generate-admin
   VAULTEMORT_TOKEN=<ROOT_TOKEN> vaultemort add-admin <ADMIN_ID>
 
@@ -88,10 +88,10 @@ Examples:
     #[command(after_help = "Example:\n  vaultemort remove-member /app/ <MEMBER_ID>")]
     RemoveMember { prefix: String, id: String },
 
-    /// Apply changes in argument order, commit the signed vault, and broadcast it.
+    /// Apply changes in order, commit the signed vault locally, and wait for a peer to confirm it.
     #[command(after_help = "\
 Examples:
-  vaultemort publish
+  vaultemort publish --no-confirm
   vaultemort publish --set /app/DB_URL postgres://... --add-member /app/ <MEMBER_ID>
   vaultemort publish --set /app/API_KEY new-value --delete /app/OLD_KEY")]
     Publish(PublishOptions),
@@ -174,13 +174,16 @@ pub(super) struct NetworkOptions {
     /// UDP port for dynamic IP peer probing (0 disables listening).
     #[arg(long, global = true, env = "VAULTEMORT_PROBE_PORT", default_value_t = DEFAULT_PROBE_PORT)]
     probe_port: u16,
-    /// Deadline for one-shot sync, interval checks, and broadcast handoff (e.g. 500ms, 20s, 5m).
+    /// Deadline for publish confirmation, sync checks, and broadcast handoff (e.g. 500ms, 20s, 5m).
     #[arg(long, global = true, env = "VAULTEMORT_CHECK_TIMEOUT", default_value = "20s", value_parser = parse_duration)]
     check_timeout: Duration,
 }
 
 #[derive(Args)]
 pub(super) struct PublishOptions {
+    /// Broadcast without waiting for a peer, e.g. when initializing an offline vault.
+    #[arg(long)]
+    pub(super) no_confirm: bool,
     #[arg(long, num_args = 2, value_names = ["PATH", "VALUE"], allow_hyphen_values = true)]
     set: Vec<String>,
     #[arg(long, value_name = "PATH")]

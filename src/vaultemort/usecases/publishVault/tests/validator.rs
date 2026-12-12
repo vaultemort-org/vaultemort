@@ -9,6 +9,8 @@ async fn rejects_bad_credentials_before_opening_a_publication_draft() {
         token: state.token.clone(),
         network: state.network.clone(),
         operations: vec![],
+        confirm: false,
+        report: |_| {},
         expected_version: None,
     };
     let valid = params(&state);
@@ -37,6 +39,8 @@ async fn checks_each_operation_in_the_batch() {
         token: root.token.clone(),
         network: root.network.clone(),
         operations: vec![Operation::Set("/app/KEY".into(), "first".into()), last],
+        confirm: false,
+        report: |_| {},
         expected_version: None,
     };
     for (operation, error) in [
@@ -66,4 +70,25 @@ async fn checks_each_operation_in_the_batch() {
             .await
             .is_ok()
     );
+}
+
+#[tokio::test]
+async fn rejects_a_zero_timeout_before_opening_the_vault() {
+    let dir = tempdir().unwrap();
+    let mut owner = root(&dir.path().join("owner"));
+    owner.network.check_timeout = Duration::ZERO;
+    let raw_params = RawParams {
+        confirm: true,
+        report: |_| {},
+        token: owner.token,
+        directory: owner.directory.clone(),
+        network: owner.network,
+        operations: vec![],
+        expected_version: None,
+    };
+
+    let result = parse_params(raw_params).await;
+
+    assert_eq!(rejection(result), ParamError::InvalidDuration);
+    assert!(!owner.directory.exists());
 }

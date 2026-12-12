@@ -1,10 +1,23 @@
 use super::*;
 
-pub async fn publish_vault_usecase(raw_params: RawParams) -> UsecaseResult {
+pub async fn publish_vault_usecase(
+    raw_params: RawParams<impl Fn(AgentEvent) + Sync>,
+) -> UsecaseResult {
     let params = parse_params(raw_params).await?;
 
-    let mut vault = params.vault;
-    for operation in params.operations {
+    let vault = apply_operations(params.vault, params.operations)?;
+    let publication = vault::commit(
+        vault,
+        &params.network,
+        params.confirm.then_some(&params.report),
+    )
+    .await?;
+
+    Ok(publication)
+}
+
+fn apply_operations(mut vault: Vault, operations: Vec<ValidatedOperation>) -> Result<Vault> {
+    for operation in operations {
         match operation {
             ValidatedOperation::Set(path, value) => {
                 secret::set(&mut vault, path, value.into_bytes())
@@ -17,6 +30,5 @@ pub async fn publish_vault_usecase(raw_params: RawParams) -> UsecaseResult {
         }
     }
 
-    let publication = vault::commit(vault, &params.network).await?;
-    Ok(publication)
+    Ok(vault)
 }
