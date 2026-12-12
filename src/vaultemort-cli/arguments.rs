@@ -1,17 +1,4 @@
-use clap::{ArgAction, ArgMatches, Args, Parser, Subcommand, ValueEnum};
-use std::{
-    ffi::OsString,
-    net::{IpAddr, SocketAddr},
-    path::PathBuf,
-    time::Duration,
-};
-use vaultemort::{
-    DEFAULT_PROBE_PORT,
-    usecases::{
-        publish_vault::Operation,
-        start_agent::{EndpointAddr, EndpointId, NetworkConfig, RelayMode},
-    },
-};
+use super::*;
 
 const EXAMPLES: &str = "\
 ENVIRONMENT:
@@ -170,30 +157,25 @@ pub(super) enum Mode {
 #[derive(Args)]
 pub(super) struct NetworkOptions {
     /// Bind only these IP:port addresses (repeatable or comma-separated via VAULTEMORT_BIND).
-    #[arg(
-        long = "bind",
-        global = true,
-        env = "VAULTEMORT_BIND",
-        value_delimiter = ','
-    )]
+    #[arg(long, global = true, env = "VAULTEMORT_BIND", value_delimiter = ',')]
     bind: Vec<SocketAddr>,
     /// Relay mode: default, staging, disabled, or a custom relay URL.
-    #[arg(long = "relay", global = true, env = "VAULTEMORT_RELAY", default_value = "default", value_parser = relay_mode)]
+    #[arg(long, global = true, env = "VAULTEMORT_RELAY", default_value = "default", value_parser = relay_mode)]
     relay: RelayMode,
     /// Enable or disable local LAN mDNS peer discovery.
-    #[arg(long = "mdns", global = true, env = "VAULTEMORT_MDNS", default_value_t = true, action = ArgAction::Set)]
+    #[arg(long, global = true, env = "VAULTEMORT_MDNS", default_value_t = true, action = ArgAction::Set)]
     mdns: bool,
     /// Enable or disable Iroh DNS/Pkarr endpoint lookup.
-    #[arg(long = "dns", global = true, env = "VAULTEMORT_DNS", default_value_t = true, action = ArgAction::Set)]
+    #[arg(long, global = true, env = "VAULTEMORT_DNS", default_value_t = true, action = ArgAction::Set)]
     dns: bool,
     /// Bootstrap peer: <ID>, <ID@IP:port>, <IP>, or <IP:port> (repeatable or comma-separated).
-    #[arg(long = "peers", global = true, env = "VAULTEMORT_PEERS", value_delimiter = ',', value_parser = parse_peer)]
+    #[arg(long, global = true, env = "VAULTEMORT_PEERS", value_delimiter = ',', value_parser = parse_peer)]
     peers: Vec<PeerTarget>,
     /// UDP port for dynamic IP peer probing (0 disables listening).
-    #[arg(long = "probe-port", global = true, env = "VAULTEMORT_PROBE_PORT", default_value_t = DEFAULT_PROBE_PORT)]
+    #[arg(long, global = true, env = "VAULTEMORT_PROBE_PORT", default_value_t = DEFAULT_PROBE_PORT)]
     probe_port: u16,
     /// Deadline for one-shot sync, interval checks, and broadcast handoff (e.g. 500ms, 20s, 5m).
-    #[arg(long = "check-timeout", global = true, env = "VAULTEMORT_CHECK_TIMEOUT", default_value = "20s", value_parser = parse_duration)]
+    #[arg(long, global = true, env = "VAULTEMORT_CHECK_TIMEOUT", default_value = "20s", value_parser = parse_duration)]
     check_timeout: Duration,
 }
 
@@ -209,27 +191,22 @@ pub(super) struct PublishOptions {
     remove_member: Vec<String>,
 }
 
-#[derive(Clone)]
-enum PeerTarget {
-    Endpoint(EndpointAddr),
-    Probe(IpAddr, Option<u16>),
+pub(super) fn parse() -> (Cli, Vec<Operation>) {
+    let mut matches = Cli::command().get_matches();
+
+    let publish_operations = matches
+        .subcommand_matches("publish")
+        .map(publish_operations_in_argument_order)
+        .unwrap_or_default();
+
+    let cli = Cli::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| error.exit());
+
+    (cli, publish_operations)
 }
 
+// support
 pub(super) fn network_config(options: NetworkOptions) -> NetworkConfig {
-    let mut peers = Vec::new();
-    let mut probe_peers = Vec::new();
-
-    for target in options.peers {
-        match target {
-            PeerTarget::Endpoint(addr) => peers.push(addr),
-            PeerTarget::Probe(ip, port) => {
-                let port = port.unwrap_or(options.probe_port);
-                if port != 0 {
-                    probe_peers.push(SocketAddr::new(ip, port));
-                }
-            }
-        }
-    }
+    let (peers, probe_peers) = resolve_peers(options.peers, options.probe_port);
 
     NetworkConfig {
         bind: options.bind,
@@ -243,34 +220,40 @@ pub(super) fn network_config(options: NetworkOptions) -> NetworkConfig {
     }
 }
 
-pub(super) fn ordered_operations(matches: &ArgMatches) -> Vec<Operation> {
-    let mut changes = Vec::new();
-    add_pairs(matches, "set", Operation::Set, &mut changes);
-    add_pairs(matches, "add_member", Operation::AddMember, &mut changes);
-    add_pairs(
-        matches,
-        "remove_member",
-        Operation::RemoveMember,
-        &mut changes,
-    );
+pub(super) fn publish_operations_in_argument_order(matches: &ArgMatches) -> Vec<Operation> {
+    let mut operations_by_position = BTreeMap::new();
+
+    let mut add_pairs = |flag: &str, make_operation: fn(String, String) -> Operation| {
+        let Some(values) = matches.get_many::<String>(flag) else {
+            return;
+        };
+
+        let positions = matches.indices_of(flag).expect("clap indexes each value");
+        let mut arguments = positions.zip(values.cloned());
+
+        while let Some((position, path)) = arguments.next() {
+            let (_, value) = arguments.next().expect("clap requires two values");
+            operations_by_position.insert(position, make_operation(path, value));
+        }
+    };
+
+    add_pairs("set", Operation::Set);
+    add_pairs("add_member", Operation::AddMember);
+    add_pairs("remove_member", Operation::RemoveMember);
 
     if let Some(paths) = matches.get_many::<String>("delete") {
         let positions = matches
             .indices_of("delete")
             .expect("clap indexes each value");
+
         for (position, path) in positions.zip(paths) {
-            changes.push((position, Operation::Delete(path.clone())));
+            operations_by_position.insert(position, Operation::Delete(path.clone()));
         }
     }
 
-    changes.sort_by_key(|(position, _)| *position);
-    changes
-        .into_iter()
-        .map(|(_, operation)| operation)
-        .collect()
+    operations_by_position.into_values().collect()
 }
 
-// support
 fn parse_duration(value: &str) -> Result<Duration, String> {
     let trimmed = value.trim();
     let (digits, unit) = [
@@ -291,36 +274,7 @@ fn parse_duration(value: &str) -> Result<Duration, String> {
         .checked_mul(unit)
         .ok_or_else(|| "duration is too large".to_owned())?;
 
-    let duration = Duration::from_millis(millis);
-    Ok(duration)
-}
-
-fn parse_peer(value: &str) -> Result<PeerTarget, String> {
-    let trimmed = value.trim();
-    if let Some((id, socket)) = trimmed.split_once('@') {
-        let id: EndpointId = id.parse().map_err(|_| "invalid iroh endpoint ID")?;
-        let address: SocketAddr = socket.parse().map_err(|_| "expected IP:port after @")?;
-        let target = PeerTarget::Endpoint(EndpointAddr::new(id).with_ip_addr(address));
-        return Ok(target);
-    }
-
-    if let Ok(id) = trimmed.parse::<EndpointId>() {
-        let target = PeerTarget::Endpoint(EndpointAddr::new(id));
-        return Ok(target);
-    }
-
-    if let Ok(addr) = trimmed.parse::<SocketAddr>() {
-        let target = PeerTarget::Probe(addr.ip(), Some(addr.port()));
-        return Ok(target);
-    }
-
-    let bare = trimmed.trim_start_matches('[').trim_end_matches(']');
-    if let Ok(ip) = bare.parse::<IpAddr>() {
-        let target = PeerTarget::Probe(ip, None);
-        return Ok(target);
-    }
-
-    Err("expected <ID>, <ID@IP:port>, <IP>, or <IP:port>".to_owned())
+    Ok(Duration::from_millis(millis))
 }
 
 fn relay_mode(value: &str) -> Result<RelayMode, String> {
@@ -332,27 +286,7 @@ fn relay_mode(value: &str) -> Result<RelayMode, String> {
             let relay = url
                 .parse()
                 .map_err(|_| "expected default, disabled, staging, or a relay URL")?;
-            let mode = RelayMode::custom([relay]);
-            Ok(mode)
+            Ok(RelayMode::custom([relay]))
         }
-    }
-}
-
-fn add_pairs(
-    matches: &ArgMatches,
-    flag: &str,
-    operation: fn(String, String) -> Operation,
-    changes: &mut Vec<(usize, Operation)>,
-) {
-    let Some(pairs) = matches.get_occurrences::<String>(flag) else {
-        return;
-    };
-
-    let positions = matches.indices_of(flag).expect("clap indexes each value");
-    // Clap indexes both values. The first position locates the pair among the other flags.
-    for (position, mut pair) in positions.step_by(2).zip(pairs) {
-        let path = pair.next().expect("clap requires a path").clone();
-        let value = pair.next().expect("clap requires a value").clone();
-        changes.push((position, operation(path, value)));
     }
 }

@@ -1,4 +1,4 @@
-use crate::arguments::{Cli, Command, network_config, ordered_operations};
+use crate::arguments::{Cli, Command, network_config, publish_operations_in_argument_order};
 use clap::{CommandFactory, Parser};
 use std::time::Duration;
 use vaultemort::usecases::publish_vault::Operation;
@@ -27,7 +27,7 @@ fn keeps_the_position_of_every_operation_in_a_mixed_publish_command() {
         ])
         .unwrap();
     let publish = matches.subcommand_matches("publish").unwrap();
-    let operations = ordered_operations(publish);
+    let operations = publish_operations_in_argument_order(publish);
 
     assert!(matches!(operations.as_slice(), [
         Operation::Set(_, first),

@@ -10,4 +10,4 @@ pub use utils::vault::{SignedVault, VaultContent};
 
 pub use repositories::mesh::NetworkConfig;
 pub use repositories::vault::{PublishError, VaultVersion};
-pub use utils::mesh::DEFAULT_PROBE_PORT;
+pub use utils::mesh::{DEFAULT_PROBE_PORT, PeerTarget, parse_peer, resolve_peers};
