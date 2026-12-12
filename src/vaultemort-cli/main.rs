@@ -4,7 +4,7 @@ pub(super) async fn run() -> ExitCode {
     let mut matches = Cli::command().get_matches();
     let operations = matches
         .subcommand_matches("publish")
-        .map(ordered_operations)
+        .map(publish_operations_in_argument_order)
         .unwrap_or_default();
     let cli = Cli::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| error.exit());
 

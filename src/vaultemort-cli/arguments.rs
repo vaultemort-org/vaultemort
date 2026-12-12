@@ -1,5 +1,6 @@
 use clap::{ArgAction, ArgMatches, Args, Parser, Subcommand, ValueEnum};
 use std::{
+    collections::BTreeMap,
     ffi::OsString,
     net::SocketAddr,
     path::PathBuf,
@@ -224,31 +225,38 @@ pub(super) fn network_config(options: NetworkOptions) -> NetworkConfig {
     }
 }
 
-pub(super) fn ordered_operations(matches: &ArgMatches) -> Vec<Operation> {
-    let mut changes = Vec::new();
-    add_pairs(matches, "set", Operation::Set, &mut changes);
-    add_pairs(matches, "add_member", Operation::AddMember, &mut changes);
-    add_pairs(
-        matches,
-        "remove_member",
-        Operation::RemoveMember,
-        &mut changes,
-    );
+pub(super) fn publish_operations_in_argument_order(matches: &ArgMatches) -> Vec<Operation> {
+    let mut operations_by_position = BTreeMap::new();
+
+    let mut add_pairs = |flag: &str, make_operation: fn(String, String) -> Operation| {
+        let Some(values) = matches.get_many::<String>(flag) else {
+            return;
+        };
+
+        let positions = matches.indices_of(flag).expect("clap indexes each value");
+        let mut arguments = positions.zip(values.cloned());
+
+        while let Some((position, path)) = arguments.next() {
+            let (_, value) = arguments.next().expect("clap requires two values");
+            operations_by_position.insert(position, make_operation(path, value));
+        }
+    };
+
+    add_pairs("set", Operation::Set);
+    add_pairs("add_member", Operation::AddMember);
+    add_pairs("remove_member", Operation::RemoveMember);
 
     if let Some(paths) = matches.get_many::<String>("delete") {
         let positions = matches
             .indices_of("delete")
             .expect("clap indexes each value");
+
         for (position, path) in positions.zip(paths) {
-            changes.push((position, Operation::Delete(path.clone())));
+            operations_by_position.insert(position, Operation::Delete(path.clone()));
         }
     }
 
-    changes.sort_by_key(|(position, _)| *position);
-    changes
-        .into_iter()
-        .map(|(_, operation)| operation)
-        .collect()
+    operations_by_position.into_values().collect()
 }
 
 // support
@@ -288,24 +296,5 @@ fn relay_mode(value: &str) -> Result<RelayMode, String> {
             let mode = RelayMode::custom([relay]);
             Ok(mode)
         }
-    }
-}
-
-fn add_pairs(
-    matches: &ArgMatches,
-    flag: &str,
-    operation: fn(String, String) -> Operation,
-    changes: &mut Vec<(usize, Operation)>,
-) {
-    let Some(pairs) = matches.get_occurrences::<String>(flag) else {
-        return;
-    };
-
-    let positions = matches.indices_of(flag).expect("clap indexes each value");
-    // Clap indexes both values. The first position locates the pair among the other flags.
-    for (position, mut pair) in positions.step_by(2).zip(pairs) {
-        let path = pair.next().expect("clap requires a path").clone();
-        let value = pair.next().expect("clap requires a value").clone();
-        changes.push((position, operation(path, value)));
     }
 }

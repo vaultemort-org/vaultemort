@@ -2,7 +2,7 @@ mod arguments;
 #[path = "main.rs"]
 mod cli;
 
-use arguments::{Cli, Command, Mode, network_config, ordered_operations};
+use arguments::{Cli, Command, Mode, network_config, publish_operations_in_argument_order};
 use clap::{CommandFactory, FromArgMatches};
 use std::{
     env,
