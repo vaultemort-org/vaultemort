@@ -250,6 +250,20 @@ fn confirmation_protocol(vault_id: &str) -> String {
     format!("vaultemort/accepted/1/{vault_id}")
 }
 
+#[cfg(test)]
+pub(crate) async fn confirmation_only_peer(
+    topic: &MeshTopic,
+    config: &NetworkConfig,
+) -> Result<(Router, watch::Sender<Option<Hash>>)> {
+    let endpoint = bind_endpoint(SecretKey::generate(), config, &MemoryLookup::new()).await?;
+    let (accepted, revisions) = watch::channel(None);
+    let protocol = confirmation_protocol(&identity::topic_vault_id(topic));
+    let router = Router::builder(endpoint)
+        .accept(protocol, AcceptedRevision(revisions))
+        .spawn();
+    Ok((router, accepted))
+}
+
 pub(crate) fn wait_for_confirmation(
     mesh: &Mesh,
     peer_id: EndpointId,

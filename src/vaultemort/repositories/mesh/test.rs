@@ -186,3 +186,36 @@ async fn an_announced_newer_vault_is_republished_over_an_older_selection() -> an
     assert_eq!(net::content(&mesh, selected).await, Some(newer));
     net::close(mesh).await
 }
+
+#[tokio::test]
+async fn one_shot_sync_requires_a_matching_peer_hash_when_document_sync_fails() -> anyhow::Result<()>
+{
+    let dir = tempfile::tempdir()?;
+    let owner = root(&dir.path().join("owner"));
+    let publication = publish(&owner, vec![]).await;
+    let member = identity::parse_token(owner.token.as_deref())?;
+    let mut network = owner.network;
+    let (peer, accepted) = net::confirmation_only_peer(&member.topic, &network).await?;
+    network.peers = vec![peer.endpoint().addr()];
+    network.check_timeout = Duration::from_secs(3);
+    let agent = open_agent(&owner.directory, &member, Schedule::Once, network).await?;
+    let shutdown = CancellationToken::new();
+
+    accepted.send_replace(Some(Hash::new(b"other")));
+    let error = sync_once(&owner.directory, &agent, &shutdown, &|_| {})
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("check deadline"));
+
+    accepted.send_replace(Some(publication.hash));
+    let (tx, mut events) = mpsc::unbounded_channel();
+    sync_once(&owner.directory, &agent, &shutdown, &|event| {
+        tx.send(event).unwrap();
+    })
+    .await?;
+    let events: Vec<_> = std::iter::from_fn(|| events.try_recv().ok()).collect();
+    assert!(events.iter().any(|event| matches!(event, AgentEvent::Retry(reason) if reason.contains("unable to synchronize"))));
+    assert!(matches!(events.last(), Some(AgentEvent::Verified)));
+    peer.shutdown().await?;
+    Ok(())
+}
