@@ -1,18 +1,4 @@
-use clap::{ArgAction, ArgMatches, Args, Parser, Subcommand, ValueEnum};
-use std::{
-    collections::BTreeMap,
-    ffi::OsString,
-    net::SocketAddr,
-    path::PathBuf,
-    time::Duration,
-};
-use vaultemort::{
-    DEFAULT_PROBE_PORT, PeerTarget, parse_peer, resolve_peers,
-    usecases::{
-        publish_vault::Operation,
-        start_agent::{NetworkConfig, RelayMode},
-    },
-};
+use super::*;
 
 const EXAMPLES: &str = "\
 ENVIRONMENT:
@@ -171,30 +157,25 @@ pub(super) enum Mode {
 #[derive(Args)]
 pub(super) struct NetworkOptions {
     /// Bind only these IP:port addresses (repeatable or comma-separated via VAULTEMORT_BIND).
-    #[arg(
-        long = "bind",
-        global = true,
-        env = "VAULTEMORT_BIND",
-        value_delimiter = ','
-    )]
+    #[arg(long, global = true, env = "VAULTEMORT_BIND", value_delimiter = ',')]
     bind: Vec<SocketAddr>,
     /// Relay mode: default, staging, disabled, or a custom relay URL.
-    #[arg(long = "relay", global = true, env = "VAULTEMORT_RELAY", default_value = "default", value_parser = relay_mode)]
+    #[arg(long, global = true, env = "VAULTEMORT_RELAY", default_value = "default", value_parser = relay_mode)]
     relay: RelayMode,
     /// Enable or disable local LAN mDNS peer discovery.
-    #[arg(long = "mdns", global = true, env = "VAULTEMORT_MDNS", default_value_t = true, action = ArgAction::Set)]
+    #[arg(long, global = true, env = "VAULTEMORT_MDNS", default_value_t = true, action = ArgAction::Set)]
     mdns: bool,
     /// Enable or disable Iroh DNS/Pkarr endpoint lookup.
-    #[arg(long = "dns", global = true, env = "VAULTEMORT_DNS", default_value_t = true, action = ArgAction::Set)]
+    #[arg(long, global = true, env = "VAULTEMORT_DNS", default_value_t = true, action = ArgAction::Set)]
     dns: bool,
     /// Bootstrap peer: <ID>, <ID@IP:port>, <IP>, or <IP:port> (repeatable or comma-separated).
-    #[arg(long = "peers", global = true, env = "VAULTEMORT_PEERS", value_delimiter = ',', value_parser = parse_peer)]
+    #[arg(long, global = true, env = "VAULTEMORT_PEERS", value_delimiter = ',', value_parser = parse_peer)]
     peers: Vec<PeerTarget>,
     /// UDP port for dynamic IP peer probing (0 disables listening).
-    #[arg(long = "probe-port", global = true, env = "VAULTEMORT_PROBE_PORT", default_value_t = DEFAULT_PROBE_PORT)]
+    #[arg(long, global = true, env = "VAULTEMORT_PROBE_PORT", default_value_t = DEFAULT_PROBE_PORT)]
     probe_port: u16,
     /// Deadline for one-shot sync, interval checks, and broadcast handoff (e.g. 500ms, 20s, 5m).
-    #[arg(long = "check-timeout", global = true, env = "VAULTEMORT_CHECK_TIMEOUT", default_value = "20s", value_parser = parse_duration)]
+    #[arg(long, global = true, env = "VAULTEMORT_CHECK_TIMEOUT", default_value = "20s", value_parser = parse_duration)]
     check_timeout: Duration,
 }
 
@@ -210,6 +191,20 @@ pub(super) struct PublishOptions {
     remove_member: Vec<String>,
 }
 
+pub(super) fn parse() -> (Cli, Vec<Operation>) {
+    let mut matches = Cli::command().get_matches();
+
+    let publish_operations = matches
+        .subcommand_matches("publish")
+        .map(publish_operations_in_argument_order)
+        .unwrap_or_default();
+
+    let cli = Cli::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| error.exit());
+
+    (cli, publish_operations)
+}
+
+// support
 pub(super) fn network_config(options: NetworkOptions) -> NetworkConfig {
     let (peers, probe_peers) = resolve_peers(options.peers, options.probe_port);
 
@@ -259,7 +254,6 @@ pub(super) fn publish_operations_in_argument_order(matches: &ArgMatches) -> Vec<
     operations_by_position.into_values().collect()
 }
 
-// support
 fn parse_duration(value: &str) -> Result<Duration, String> {
     let trimmed = value.trim();
     let (digits, unit) = [
@@ -280,8 +274,7 @@ fn parse_duration(value: &str) -> Result<Duration, String> {
         .checked_mul(unit)
         .ok_or_else(|| "duration is too large".to_owned())?;
 
-    let duration = Duration::from_millis(millis);
-    Ok(duration)
+    Ok(Duration::from_millis(millis))
 }
 
 fn relay_mode(value: &str) -> Result<RelayMode, String> {
@@ -293,8 +286,7 @@ fn relay_mode(value: &str) -> Result<RelayMode, String> {
             let relay = url
                 .parse()
                 .map_err(|_| "expected default, disabled, staging, or a relay URL")?;
-            let mode = RelayMode::custom([relay]);
-            Ok(mode)
+            Ok(RelayMode::custom([relay]))
         }
     }
 }
