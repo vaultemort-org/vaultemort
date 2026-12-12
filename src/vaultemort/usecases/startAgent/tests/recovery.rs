@@ -36,7 +36,8 @@ async fn retrieves_a_missing_blob_after_restart_without_a_new_document_entry() -
             sleep(Duration::from_millis(50)).await;
         }
     })
-    .await?;
+    .await
+    .context("first sync did not persist the peer address")?;
     let active = reader.directory.join("vaultemort.json");
     assert!(!active.exists());
     first_stop.cancel();
@@ -50,7 +51,8 @@ async fn retrieves_a_missing_blob_after_restart_without_a_new_document_entry() -
             sleep(Duration::from_millis(50)).await;
         }
     })
-    .await?;
+    .await
+    .context("restarted replica did not recover the missing blob")?;
     assert_eq!(fs::read(active)?, bytes);
     second_stop.cancel();
     assert!(matches!(second.await?, Ok(0)));
@@ -203,7 +205,7 @@ fn start_replica(
             token: reader.token,
             network,
             shutdown: stop,
-            report: |_| {},
+            report: |event| eprintln!("replica: {event:?}"),
             sync: SyncMode::Live,
             interval: None,
             prefix: None,

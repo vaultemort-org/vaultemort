@@ -114,7 +114,7 @@ async fn publisher_receives_confirmation_before_one_shot_peer_disconnects() -> a
             directory: dir.path().join("peer"),
             network,
             shutdown: CancellationToken::new(),
-            report: |_| {},
+            report: |event| eprintln!("receiver: {event:?}"),
         })
         .await
     };
