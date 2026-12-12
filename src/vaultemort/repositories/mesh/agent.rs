@@ -1,5 +1,6 @@
 use super::sync::{check_selected, publish_newer_local_vault};
 use super::*;
+use std::collections::HashSet;
 
 pub(crate) async fn open_agent(
     directory: &Path,
@@ -205,14 +206,19 @@ async fn watch_document(
     let mut inspected_peer_selection = false;
     let mut synced_with_peer = false;
     let mut last_verified_hash = None;
-    let mut peer_confirmations = JoinSet::<Result<()>>::new();
-    let mut peer_confirmed_revision = false;
+    let mut peer_confirmations = JoinSet::new();
+    let mut pending = HashSet::new();
+    let mut failed_peers = HashSet::new();
+    let mut confirmed_hash = None;
 
     loop {
         tokio::select! {
-            Some(Ok(confirmation)) = peer_confirmations.join_next() => {
-                if confirmation.is_ok() {
-                    peer_confirmed_revision = true;
+            Some(result) = peer_confirmations.join_next() => {
+                let (peer, hash, confirmation) = result?;
+                pending.remove(&(peer, hash));
+                match confirmation {
+                    Ok(()) => confirmed_hash = Some(hash),
+                    Err(error) => report(AgentEvent::Retry(format!("confirmation from {peer}: {error:#}"))),
                 }
             }
             event = events.next() => {
@@ -221,13 +227,14 @@ async fn watch_document(
                 };
                 match event? {
                     LiveEvent::SyncFinished(sync) => {
-                        if let Schedule::Confirm(expected_hash) = agent.schedule {
-                            let confirmation = net::wait_for_confirmation(mesh, sync.peer, expected_hash);
-                            peer_confirmations.spawn(confirmation);
+                        if let Schedule::Confirm(hash) = agent.schedule {
+                            request_confirmation(mesh, sync.peer, hash, &mut pending, &mut peer_confirmations);
                         }
-
-                        if sync.result.is_err() {
-                            let message = format!("unable to synchronize with {}", sync.peer);
+                        if let Err(error) = sync.result {
+                            if matches!(agent.schedule, Schedule::Once) {
+                                failed_peers.insert(sync.peer);
+                            }
+                            let message = format!("unable to synchronize with {}: {error}", sync.peer);
                             report(AgentEvent::Retry(message));
                             continue;
                         }
@@ -286,7 +293,13 @@ async fn watch_document(
         let ready = match agent.schedule {
             Schedule::Confirm(expected) => {
                 ensure!(hash == expected, crate::PublishError::StaleDraft);
-                peer_confirmed_revision
+                confirmed_hash == Some(hash)
+            }
+            Schedule::Once if !synced_with_peer => {
+                for peer in failed_peers.drain() {
+                    request_confirmation(mesh, peer, hash, &mut pending, &mut peer_confirmations);
+                }
+                confirmed_hash == Some(hash)
             }
             _ => synced_with_peer,
         };
@@ -306,5 +319,18 @@ async fn watch_document(
         if !matches!(agent.schedule, Schedule::Live) {
             return Ok(());
         }
+    }
+}
+
+fn request_confirmation(
+    mesh: &Mesh,
+    peer: EndpointId,
+    hash: Hash,
+    pending: &mut HashSet<(EndpointId, Hash)>,
+    confirmations: &mut JoinSet<(EndpointId, Hash, Result<()>)>,
+) {
+    if pending.insert((peer, hash)) {
+        let confirmation = net::wait_for_confirmation(mesh, peer, hash);
+        confirmations.spawn(async move { (peer, hash, confirmation.await) });
     }
 }
