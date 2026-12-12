@@ -27,6 +27,8 @@ pub struct VaultContent {
     pub access: BTreeMap<String, BTreeSet<EndpointId>>,
     #[serde(with = "unique_map")]
     pub secrets: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub labels: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,6 +49,7 @@ pub(crate) fn initial(vault_id: String, root: EndpointId) -> VaultContent {
         admins: BTreeSet::from([root]),
         access: BTreeMap::new(),
         secrets: BTreeMap::new(),
+        labels: None,
     }
 }
 
@@ -141,6 +144,35 @@ pub(crate) fn decrypt_secrets_with_changed_readers(
     Ok(())
 }
 
+pub(crate) fn decrypt_labels(
+    content: &VaultContent,
+    member: &Member,
+) -> Result<BTreeMap<EndpointId, String>> {
+    let Some(ciphertext) = &content.labels else {
+        return Ok(BTreeMap::new());
+    };
+
+    let bytes = encryption::decrypt(ciphertext, &member.secret_key)?;
+    let labels = serde_json::from_slice(&bytes)?;
+    Ok(labels)
+}
+
+pub(crate) fn decrypt_labels_with_changed_admins(
+    member: &Member,
+    previous: &VaultContent,
+    next: &VaultContent,
+    staged_labels: &mut Option<BTreeMap<EndpointId, String>>,
+) -> Result<()> {
+    let unchanged =
+        staged_labels.is_some() || previous.admins == next.admins || next.labels.is_none();
+    if unchanged {
+        return Ok(());
+    }
+
+    *staged_labels = Some(decrypt_labels(next, member)?);
+    Ok(())
+}
+
 pub(crate) fn is_clock_behind(previous: &SignedVault, next: &VaultContent) -> Result<bool> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     let behind = now < last_version(previous, next);
@@ -150,6 +182,7 @@ pub(crate) fn is_clock_behind(previous: &SignedVault, next: &VaultContent) -> Re
 pub(crate) fn encrypt_and_sign(
     mut content: VaultContent,
     secrets_to_encrypt: BTreeMap<String, Vec<u8>>,
+    labels_to_encrypt: Option<BTreeMap<EndpointId, String>>,
     signer: &SecretKey,
     previous: Option<SignedVault>,
 ) -> Result<SignedVault> {
@@ -157,6 +190,15 @@ pub(crate) fn encrypt_and_sign(
         let target_recipients = recipients(&content, &path);
         let ciphertext = encryption::encrypt(&value, &target_recipients)?;
         content.secrets.insert(path, ciphertext);
+    }
+
+    if let Some(labels) = labels_to_encrypt {
+        if labels.is_empty() {
+            content.labels = None;
+        } else {
+            let bytes = serde_json::to_vec(&labels)?;
+            content.labels = Some(encryption::encrypt(&bytes, &content.admins)?);
+        }
     }
 
     let mut existing_authorization = None;
@@ -301,6 +343,10 @@ fn validate_entries(content: &VaultContent) -> Result<()> {
             "expected an absolute secret path or a directory prefix ending in /"
         );
         encryption::validate_ciphertext(value)?;
+    }
+
+    if let Some(labels) = &content.labels {
+        encryption::validate_ciphertext(labels)?;
     }
 
     Ok(())

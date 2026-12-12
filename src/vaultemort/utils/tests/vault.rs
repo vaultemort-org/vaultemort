@@ -29,7 +29,7 @@ fn verifies_signed_vault_and_rejects_duplicate_keys_tampering_and_wrong_root() {
     let root = identity::issue_root();
     let vault_id = identity::vault_id(&root);
     let content = vault::initial(vault_id.clone(), root.root);
-    let signed = encrypt_and_sign(content, BTreeMap::new(), &root.secret_key, None).unwrap();
+    let signed = encrypt_and_sign(content, BTreeMap::new(), None, &root.secret_key, None).unwrap();
     let json = serde_json::to_string(&signed).unwrap();
 
     assert!(vault::verify(json.as_bytes(), &vault_id, root.root).is_ok());
@@ -93,6 +93,7 @@ fn reencrypts_only_secrets_whose_readers_changed_and_keeps_versions_monotonic() 
             ("/app/KEY".into(), b"app".to_vec()),
             ("/other/KEY".into(), b"other".to_vec()),
         ]),
+        None,
         &root.secret_key,
         None,
     )
@@ -109,7 +110,8 @@ fn reencrypts_only_secrets_whose_readers_changed_and_keeps_versions_monotonic() 
         BTreeMap::from([("/app/KEY".into(), b"app".to_vec())])
     );
 
-    let second = encrypt_and_sign(next, writes, &root.secret_key, Some(first.clone())).unwrap();
+    let second =
+        encrypt_and_sign(next, writes, None, &root.secret_key, Some(first.clone())).unwrap();
     assert!(second.content.version > first.content.version);
     assert_eq!(second.admins_signature, first.admins_signature);
     assert_eq!(

@@ -4,7 +4,7 @@ mod validator;
 use crate::{
     NetworkConfig, VaultVersion,
     repositories::{
-        member, secret,
+        label, member, secret,
         vault::{self, Vault},
     },
     utils::{identity, vault as vault_utils},
