@@ -175,12 +175,11 @@ pub(crate) async fn accept_publication(
         };
 
         if let Some(accepted) = storage::accepted(replica, &member)? {
-            let current = accepted.vault.content;
-            if candidate.content == current {
+            if accepted.bytes == bytes {
                 return Ok(None);
             }
 
-            if !supersedes(&member, &candidate.content, &current) {
+            if !supersedes(&member, &candidate.content, &accepted.vault.content) {
                 return Ok(Some(
                     "the selected publication is older or conflicts with the accepted version",
                 ));

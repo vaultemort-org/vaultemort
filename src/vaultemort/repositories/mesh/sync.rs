@@ -74,9 +74,9 @@ pub(super) async fn check_selected(
     member: &Member,
     mesh: &Mesh,
     report: impl Fn(String),
-) -> Result<bool> {
+) -> Result<Option<Hash>> {
     let Some(hash) = net::selected_hash(mesh).await? else {
-        return Ok(false);
+        return Ok(None);
     };
     let revision = storage::with_lock(directory, storage::active_revision).await?;
 
@@ -84,17 +84,17 @@ pub(super) async fn check_selected(
         && *previous == hash
         && *base == revision
     {
-        return Ok(*accepted);
+        return Ok(accepted.then_some(hash));
     }
 
     let Some(bytes) = net::content(mesh, hash).await else {
         recover_missing_blob(tracker, mesh, hash, report);
-        return Ok(false);
+        return Ok(None);
     };
 
     let accepted = accept_publication(directory, member, &bytes, report).await?;
     tracker.checked = Some((hash, revision, accepted));
-    Ok(accepted)
+    Ok(accepted.then_some(hash))
 }
 
 // support

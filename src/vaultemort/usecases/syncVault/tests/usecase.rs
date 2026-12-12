@@ -44,6 +44,7 @@ async fn syncs_once_from_a_peer_and_exits() {
     client_network.peers = vec![seed_addr];
     let (reported, mut reports) = mpsc::unbounded_channel();
     let outcome = sync_vault_usecase(RawParams {
+        confirm: None,
         token: worker.state.token.clone(),
         directory: client_dir.path().to_owned(),
         network: client_network,
@@ -79,4 +80,45 @@ async fn syncs_once_from_a_peer_and_exits() {
 
     seed_stop.cancel();
     assert!(matches!(seed_task.await.unwrap(), Ok(0)));
+}
+
+#[tokio::test]
+async fn publisher_receives_confirmation_before_one_shot_peer_disconnects() -> anyhow::Result<()> {
+    let dir = tempdir()?;
+    let owner = root(&dir.path().join("owner"));
+    let peer = new_signer(&owner).state;
+    let publication = publish(&owner, vec![]).await;
+
+    let (addresses, mut listening) = mpsc::unbounded_channel();
+    let publisher = sync_vault_usecase(RawParams {
+        confirm: Some(publication.hash),
+        token: owner.token,
+        directory: owner.directory,
+        network: owner.network,
+        shutdown: CancellationToken::new(),
+        report: move |event| {
+            if let AgentEvent::Listening { address, .. } = event {
+                let _ = addresses.send(address);
+            }
+        },
+    });
+
+    let receiver = async {
+        let publisher_address = listening.recv().await.expect("publisher started");
+        let mut network = peer.network;
+        network.peers = vec![publisher_address];
+
+        sync_vault_usecase(RawParams {
+            confirm: None,
+            token: peer.token,
+            directory: dir.path().join("peer"),
+            network,
+            shutdown: CancellationToken::new(),
+            report: |_| {},
+        })
+        .await
+    };
+
+    tokio::try_join!(publisher, receiver)?;
+    Ok(())
 }

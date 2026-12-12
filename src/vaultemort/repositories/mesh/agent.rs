@@ -45,7 +45,11 @@ pub(crate) async fn sync_once(
         verified,
         report,
     )
-    .await
+    .await?;
+    if matches!(agent.schedule, Schedule::Confirm(_)) && shutdown.is_cancelled() {
+        bail!("publication confirmation cancelled");
+    }
+    Ok(())
 }
 
 pub(crate) async fn synchronize(
@@ -73,7 +77,7 @@ pub(crate) async fn synchronize(
 
         let delay = match agent.schedule {
             Schedule::Interval(period) => period.unwrap_or(Duration::from_mins(5)),
-            Schedule::Live | Schedule::Once => backoff,
+            Schedule::Live | Schedule::Once | Schedule::Confirm(_) => backoff,
         };
 
         if result.is_ok() {
@@ -159,20 +163,24 @@ async fn connect_sync_and_disconnect(
         vault_id: identity::vault_id(&agent.member),
     });
 
-    let deadline = async {
-        match agent.schedule {
-            Schedule::Live => pending().await,
-            Schedule::Interval(_) | Schedule::Once => {
-                time::sleep(agent.network.check_timeout).await
-            }
-        }
-    };
-
+    let live = matches!(agent.schedule, Schedule::Live);
+    let check_timeout = agent.network.check_timeout;
     let result = tokio::select! {
         _ = shutdown.cancelled() => Ok(()),
-        _ = deadline => Err(anyhow!("no verified peer synchronization before the check deadline")),
+        _ = time::sleep(check_timeout), if !live => {
+            Err(anyhow!("no verified peer synchronization before the check deadline"))
+        }
         result = watch_document(directory, agent, &mut mesh, verified, report) => result,
     };
+
+    let short_lived_receiver = matches!(agent.schedule, Schedule::Once | Schedule::Interval(_));
+    if result.is_ok() && short_lived_receiver {
+        let confirmation_window = check_timeout.min(Duration::from_secs(1));
+        tokio::select! {
+            _ = time::sleep(confirmation_window) => (),
+            _ = shutdown.cancelled() => (),
+        }
+    }
 
     net::close(mesh).await?;
     result
@@ -197,15 +205,27 @@ async fn watch_document(
     let mut inspected_peer_selection = false;
     let mut synced_with_peer = false;
     let mut last_verified_hash = None;
+    let mut peer_confirmations = JoinSet::<Result<()>>::new();
+    let mut peer_confirmed_revision = false;
 
     loop {
         tokio::select! {
+            Some(Ok(confirmation)) = peer_confirmations.join_next() => {
+                if confirmation.is_ok() {
+                    peer_confirmed_revision = true;
+                }
+            }
             event = events.next() => {
                 let Some(event) = event else {
                     bail!("iroh document subscription closed");
                 };
                 match event? {
                     LiveEvent::SyncFinished(sync) => {
+                        if let Schedule::Confirm(expected_hash) = agent.schedule {
+                            let confirmation = net::wait_for_confirmation(mesh, sync.peer, expected_hash);
+                            peer_confirmations.spawn(confirmation);
+                        }
+
                         if sync.result.is_err() {
                             let message = format!("unable to synchronize with {}", sync.peer);
                             report(AgentEvent::Retry(message));
@@ -252,15 +272,25 @@ async fn watch_document(
         }
 
         let report_retry = |message| report(AgentEvent::Retry(message));
-        let acceptable =
+        let accepted_hash =
             check_selected(&mut tracker, directory, &agent.member, mesh, report_retry).await?;
 
-        if !acceptable {
+        if *mesh.accepted.borrow() != accepted_hash {
+            mesh.accepted.send_replace(accepted_hash);
+        }
+        let Some(hash) = accepted_hash else {
             last_verified_hash = None;
             continue;
-        }
+        };
 
-        if !synced_with_peer {
+        let ready = match agent.schedule {
+            Schedule::Confirm(expected) => {
+                ensure!(hash == expected, crate::PublishError::StaleDraft);
+                peer_confirmed_revision
+            }
+            _ => synced_with_peer,
+        };
+        if !ready {
             continue;
         }
 
@@ -268,14 +298,12 @@ async fn watch_document(
             verified.send_replace(true);
         }
 
-        let accepted_hash = tracker.checked.as_ref().map(|(hash, _, _)| *hash);
-
         if accepted_hash != last_verified_hash {
             report(AgentEvent::Verified);
             last_verified_hash = accepted_hash;
         }
 
-        if matches!(agent.schedule, Schedule::Interval(_) | Schedule::Once) {
+        if !matches!(agent.schedule, Schedule::Live) {
             return Ok(());
         }
     }

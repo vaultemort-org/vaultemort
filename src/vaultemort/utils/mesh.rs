@@ -4,8 +4,10 @@ use crate::{
 };
 use anyhow::Result;
 use iroh::{
-    Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey, address_lookup::MemoryLookup,
-    endpoint::presets, protocol::Router,
+    Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey,
+    address_lookup::MemoryLookup,
+    endpoint::presets,
+    protocol::{AcceptError, ProtocolHandler, Router},
 };
 use iroh_blobs::{
     BlobsProtocol, Hash,
@@ -30,6 +32,7 @@ use std::{
 };
 use tokio::{
     net::UdpSocket,
+    sync::watch,
     task::JoinHandle,
     time::{self, Instant},
 };
@@ -69,6 +72,7 @@ impl Default for NetworkConfig {
 
 pub(crate) struct Mesh {
     router: Router,
+    pub accepted: watch::Sender<Option<Hash>>,
     pub doc: Doc,
     author: AuthorId,
     vault_id: String,
@@ -135,13 +139,19 @@ pub(crate) async fn open(
     let probe_task = start_probe_responder(&endpoint, &vault_id, config).await;
 
     let downloader = blobs.downloader(&endpoint);
+    let (accepted, revisions) = watch::channel(None);
     let router = Router::builder(endpoint)
+        .accept(
+            confirmation_protocol(&vault_id),
+            AcceptedRevision(revisions),
+        )
         .accept(iroh_blobs::ALPN, BlobsProtocol::new(&blobs, None))
         .accept(iroh_gossip::ALPN, gossip)
         .accept(iroh_docs::ALPN, docs)
         .spawn();
 
     Ok(Mesh {
+        accepted,
         router,
         doc,
         author: author.id(),
@@ -154,6 +164,55 @@ pub(crate) async fn open(
         probe_task,
         peers: BTreeMap::new(),
     })
+}
+
+// Only report revisions accepted by the replica, never a pending document entry.
+#[derive(Debug)]
+struct AcceptedRevision(watch::Receiver<Option<Hash>>);
+
+impl ProtocolHandler for AcceptedRevision {
+    async fn accept(&self, connection: iroh::endpoint::Connection) -> Result<(), AcceptError> {
+        let mut revisions = self.0.clone();
+        let mut stream = connection.open_uni().await?;
+        loop {
+            let current = *revisions.borrow_and_update();
+            if let Some(hash) = current {
+                stream
+                    .write_all(hash.as_bytes())
+                    .await
+                    .map_err(AcceptError::from_err)?;
+            }
+            tokio::select! {
+                _ = connection.closed() => return Ok(()),
+                changed = revisions.changed() => if changed.is_err() { return Ok(()); },
+            }
+        }
+    }
+}
+
+fn confirmation_protocol(vault_id: &str) -> String {
+    format!("vaultemort/accepted/1/{vault_id}")
+}
+
+pub(crate) fn wait_for_confirmation(
+    mesh: &Mesh,
+    peer_id: EndpointId,
+    expected: Hash,
+) -> impl Future<Output = Result<()>> + Send + 'static {
+    let endpoint = mesh.router.endpoint().clone();
+    let protocol = confirmation_protocol(&mesh.vault_id);
+    async move {
+        let peer = remote_address(&endpoint, peer_id).await;
+        let connection = endpoint.connect(peer, protocol.as_bytes()).await?;
+        let mut stream = connection.accept_uni().await?;
+        let mut received = [0; 32];
+        loop {
+            stream.read_exact(&mut received).await?;
+            if &received == expected.as_bytes() {
+                return Ok(());
+            }
+        }
+    }
 }
 
 pub(crate) fn address(mesh: &Mesh) -> EndpointAddr {
@@ -282,14 +341,11 @@ pub(crate) async fn remember_peer(
     mesh: &mut Mesh,
     id: EndpointId,
 ) -> Result<()> {
-    if let Some(peer_address) = remote_address(mesh, id).await {
-        add_peer(mesh, peer_address);
-    }
-
-    let peer = mesh
-        .peers
-        .entry(id)
-        .or_insert_with(|| EndpointAddr::new(id));
+    let address = remote_address(mesh.router.endpoint(), id).await;
+    add_peer(mesh, address);
+    let Some(peer) = mesh.peers.get(&id) else {
+        return Ok(());
+    };
 
     if peers.confirmed.get(&id) != Some(peer) {
         peers.confirmed.insert(id, peer.clone());
@@ -338,11 +394,12 @@ pub(crate) async fn reconnect_if_due(
 }
 
 // support
-async fn remote_address(mesh: &Mesh, id: EndpointId) -> Option<EndpointAddr> {
-    let info = mesh.router.endpoint().remote_info(id).await?;
-    let addrs = info.into_addrs().map(|address| address.into_addr());
-    let address = EndpointAddr::from_parts(id, addrs);
-    Some(address)
+async fn remote_address(endpoint: &Endpoint, id: EndpointId) -> EndpointAddr {
+    let Some(info) = endpoint.remote_info(id).await else {
+        return EndpointAddr::new(id);
+    };
+    let addresses = info.into_addrs().map(|address| address.into_addr());
+    EndpointAddr::from_parts(id, addresses)
 }
 
 async fn bind_endpoint(

@@ -61,6 +61,23 @@ async fn two_endpoints_synchronize_a_vault_over_a_shared_mesh_topic() {
     .await
     .unwrap();
 
+    let expected = iroh_blobs::Hash::new(b"payload");
+    publisher
+        .accepted
+        .send_replace(Some(iroh_blobs::Hash::new(b"older")));
+    let confirmation = mesh::wait_for_confirmation(&subscriber, publisher_key.public(), expected);
+    tokio::pin!(confirmation);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(250), &mut confirmation)
+            .await
+            .is_err()
+    );
+    publisher.accepted.send_replace(Some(expected));
+    tokio::time::timeout(Duration::from_secs(5), confirmation)
+        .await
+        .unwrap()
+        .unwrap();
+
     mesh::close(publisher).await.unwrap();
     mesh::close(subscriber).await.unwrap();
 }

@@ -1,6 +1,7 @@
 use super::*;
 
 pub struct RawParams<F> {
+    pub confirm: Option<iroh_blobs::Hash>,
     pub token: Option<String>,
     pub directory: PathBuf,
     pub network: NetworkConfig,
@@ -25,7 +26,7 @@ pub(super) async fn parse_params<F>(raw_params: RawParams<F>) -> Result<Params<F
     let agent = mesh::open_agent(
         &raw_params.directory,
         &member,
-        Schedule::Once,
+        raw_params.confirm.map_or(Schedule::Once, Schedule::Confirm),
         raw_params.network,
     )
     .await?;

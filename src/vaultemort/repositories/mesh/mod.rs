@@ -20,7 +20,6 @@ use iroh_docs::engine::LiveEvent;
 use n0_future::StreamExt;
 use std::{
     fs::File,
-    future::pending,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -41,6 +40,7 @@ pub(crate) enum Schedule {
     Live,
     Interval(Option<Duration>),
     Once,
+    Confirm(Hash),
 }
 
 pub enum AgentEvent {
