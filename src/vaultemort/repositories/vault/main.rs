@@ -100,16 +100,25 @@ pub(crate) fn status(vault: &Vault) -> VaultStatus {
     }
 }
 
-pub(crate) async fn commit(vault: Vault, network: &NetworkConfig) -> Result<Publication> {
+pub(crate) async fn commit(
+    vault: Vault,
+    network: &NetworkConfig,
+    confirmation: Option<mesh::Reporter<'_>>,
+) -> Result<Publication> {
     let draft = sign(vault).await?;
-    publish(draft, network).await
+
+    publish(draft, network, confirmation).await
 }
 
 pub(crate) async fn sign(vault: Vault) -> Result<SignedDraft> {
     tokio::task::spawn_blocking(move || seal(vault)).await?
 }
 
-pub(crate) async fn publish(draft: SignedDraft, network: &NetworkConfig) -> Result<Publication> {
+pub(crate) async fn publish(
+    draft: SignedDraft,
+    network: &NetworkConfig,
+    confirmation: Option<mesh::Reporter<'_>>,
+) -> Result<Publication> {
     let SignedDraft {
         directory,
         member,
@@ -120,6 +129,15 @@ pub(crate) async fn publish(draft: SignedDraft, network: &NetworkConfig) -> Resu
     } = draft;
 
     let hash = iroh_blobs::Hash::new(&bytes);
+
+    let session = if let Some(report) = confirmation {
+        let schedule = mesh::Schedule::Confirm(hash);
+        let agent = mesh::open_agent(&directory, &member, schedule, network.clone()).await?;
+        Some((agent, report))
+    } else {
+        None
+    };
+
     let reader = member.clone();
     let receipt = storage::with_lock(&directory, move |replica| {
         ensure!(
@@ -143,9 +161,13 @@ pub(crate) async fn publish(draft: SignedDraft, network: &NetworkConfig) -> Resu
     })
     .await?;
 
-    mesh::broadcast(&directory, network, &member, receipt)
-        .await
-        .map_err(|source| PublishError::Broadcast { version, source })?;
+    if let Some((agent, report)) = session {
+        wait_for_confirmation(&directory, &agent, report, version).await?;
+    } else {
+        mesh::broadcast(&directory, network, &member, receipt)
+            .await
+            .map_err(|source| PublishError::Broadcast { version, source })?;
+    }
 
     Ok(Publication {
         hash,
@@ -153,6 +175,22 @@ pub(crate) async fn publish(draft: SignedDraft, network: &NetworkConfig) -> Resu
         version,
         vault_id: identity::vault_id(&member),
     })
+}
+
+async fn wait_for_confirmation(
+    directory: &Path,
+    agent: &Arc<mesh::Agent>,
+    report: mesh::Reporter<'_>,
+    version: u64,
+) -> Result<()> {
+    let shutdown = CancellationToken::new();
+
+    mesh::sync_once(directory, agent, &shutdown, report)
+        .await
+        .map_err(|source| match source.downcast_ref() {
+            Some(PublishError::StaleDraft) => source,
+            _ => PublishError::Unconfirmed { version, source }.into(),
+        })
 }
 
 pub(crate) async fn accept_publication(

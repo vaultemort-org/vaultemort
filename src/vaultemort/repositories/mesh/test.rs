@@ -215,7 +215,9 @@ async fn one_shot_sync_requires_a_matching_peer_hash_when_document_sync_fails() 
     .await?;
     let events: Vec<_> = std::iter::from_fn(|| events.try_recv().ok()).collect();
     assert!(events.iter().any(|event| matches!(event, AgentEvent::Retry(reason) if reason.contains("unable to synchronize"))));
-    assert!(matches!(events.last(), Some(AgentEvent::Verified)));
+    assert!(
+        matches!(events.as_slice(), [.., AgentEvent::Synced(id), AgentEvent::Verified] if *id == peer.endpoint().id())
+    );
     peer.shutdown().await?;
     Ok(())
 }

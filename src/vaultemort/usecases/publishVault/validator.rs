@@ -18,7 +18,9 @@ pub(super) enum ValidatedOperation {
     RemoveLabel(EndpointId),
 }
 
-pub struct RawParams {
+pub struct RawParams<F> {
+    pub confirm: bool,
+    pub report: F,
     pub token: Option<String>,
     pub directory: PathBuf,
     pub network: NetworkConfig,
@@ -26,13 +28,19 @@ pub struct RawParams {
     pub expected_version: Option<VaultVersion>,
 }
 
-pub(super) struct Params {
+pub(super) struct Params<F> {
+    pub confirm: bool,
+    pub report: F,
     pub vault: Vault,
     pub network: NetworkConfig,
     pub operations: Vec<ValidatedOperation>,
 }
 
-pub(super) async fn parse_params(raw_params: RawParams) -> Result<Params> {
+pub(super) async fn parse_params<F: Fn(AgentEvent)>(raw_params: RawParams<F>) -> Result<Params<F>> {
+    if raw_params.confirm && raw_params.network.check_timeout.is_zero() {
+        return Err(ParamError::InvalidDuration.into());
+    }
+
     let admin = member::get(raw_params.token.as_deref())?;
     let operations = validate_operations(raw_params.operations)?;
 
@@ -44,6 +52,8 @@ pub(super) async fn parse_params(raw_params: RawParams) -> Result<Params> {
     }
 
     Ok(Params {
+        confirm: raw_params.confirm,
+        report: raw_params.report,
         vault,
         network: raw_params.network,
         operations,

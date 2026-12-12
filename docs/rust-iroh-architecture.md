@@ -162,7 +162,7 @@ If no local vault exists, `publish` creates the initial `vaultemort.json` and
 publishes it. No operations or secrets are required:
 
 ```bash
-vaultemort publish
+vaultemort publish --no-confirm
 ```
 
 Initial creation requires a pinned root signer to establish the root-signed
@@ -176,7 +176,7 @@ Retain standalone deletion for compatibility:
 vaultemort delete /app/OLD_SECRET
 ```
 
-This is equivalent to `publish --delete /app/OLD_SECRET`.
+This is equivalent to `publish --no-confirm --delete /app/OLD_SECRET`.
 
 ### Reading and running
 
@@ -513,13 +513,11 @@ it removed; removing and then adding it leaves it present.
 7. Sign the complete update.
 8. Under the local commit lock, check the revision that was opened in step 2.
    Reject a stale draft; otherwise durably activate the sealed vault.
-9. Release the commit lock and broadcast the signed bytes to the shared document,
-   using the active mesh session or opening one. The command succeeds when the
-   broadcast succeeds. A one-shot publisher serves the blob briefly for nearby
-   peers; no peer acknowledgement is required. If broadcast
-   fails, the error identifies the committed version; the agent retries delivery
-   of the accepted bytes without reapplying the edit. A locally registered new
-   member still receives its token on stdout when broadcast fails.
+9. Release the commit lock and broadcast the signed bytes to the shared document.
+   By default, keep the endpoint open until one peer confirms the exact revision
+   or `--check-timeout` expires. A timeout leaves the local commit intact.
+   With `--no-confirm`, return after broadcasting without waiting for a peer.
+   This also allows handing the broadcast to an agent already using the replica.
 
 The creating root is enrolled in the root-signed admin list with its age
 public key, so its read-all access cannot be removed by an admin.
@@ -700,7 +698,7 @@ existing member from accepting an older version after restart.
 ## Additional implementation notes
 
 - Start the managed app only after a successful peer sync and verification of the complete vault.
-- A successful `publish` confirms a durable local commit and a broadcast to the shared document.
+- By default, `publish` waits for a peer to confirm the exact signed revision. `publish --no-confirm` commits and broadcasts without waiting for peer confirmation.
 - Bind each replica directory to one document before its first sync.
 - Retry missing blobs by hash across peers and restarts.
 - Retry offline peers with backoff and release sockets between interval checks.

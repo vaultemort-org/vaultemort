@@ -43,6 +43,7 @@ pub(crate) enum Schedule {
     Confirm(Hash),
 }
 
+#[derive(Debug)]
 pub enum AgentEvent {
     Listening {
         address: EndpointAddr,
@@ -53,7 +54,7 @@ pub enum AgentEvent {
     Retry(String),
 }
 
-type Reporter<'a> = &'a (dyn Fn(AgentEvent) + Sync);
+pub(crate) type Reporter<'a> = &'a (dyn Fn(AgentEvent) + Sync);
 
 pub(crate) struct Agent {
     member: Member,

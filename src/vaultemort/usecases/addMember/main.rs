@@ -5,7 +5,7 @@ pub async fn add_member_usecase(raw_params: RawParams) -> UsecaseResult {
 
     let mut vault = params.vault;
     member::add(&mut vault, params.prefix, params.id);
-    let publication = vault::commit(vault, &params.network).await?;
+    let publication = vault::commit(vault, &params.network, None).await?;
 
     Ok(publication)
 }

@@ -20,7 +20,7 @@ export VAULTEMORT_TOKEN="<ROOT_TOKEN>"
 export VAULTEMORT_DIR="./vault"
 
 # 2. Initialize the vault
-vaultemort publish
+vaultemort publish --no-confirm
 
 # 3. Create a rotatable admin identity (inherits root + mesh topic)
 vaultemort generate-admin
@@ -37,6 +37,10 @@ vaultemort remove-admin <ADMIN_ID>
 ---
 
 ## Admins
+
+`vaultemort publish` waits for one peer to confirm the exact signed revision. The default timeout is 20 seconds (`--check-timeout`). A timeout returns a nonzero exit code but keeps the local commit. Check the vault before retrying.
+
+Use `vaultemort publish --no-confirm` to broadcast without waiting, including when initializing a vault or handing a change to an agent already running in the same directory.
 
 Admins perform day-to-day secret and member management using `<ADMIN_TOKEN>`. Any change re-encrypts only affected secrets and broadcasts a newly signed vault revision to the mesh.
 

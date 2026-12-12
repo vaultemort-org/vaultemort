@@ -16,7 +16,10 @@ async fn concurrent_drafts_compare_their_original_revision_at_commit() -> Result
     secret::set(&mut second, "/KEY".into(), b"second".to_vec());
 
     let (a, b) = tokio::try_join!(sign(first), sign(second))?;
-    let results = tokio::join!(publish(a, &state.network), publish(b, &state.network));
+    let results = tokio::join!(
+        publish(a, &state.network, None),
+        publish(b, &state.network, None)
+    );
     let (winner, error) = match results {
         (Ok(_), Err(error)) => (b"first".as_slice(), error),
         (Err(error), Ok(_)) => (b"second".as_slice(), error),
@@ -53,7 +56,7 @@ async fn a_revoked_signer_cannot_commit_a_previously_sealed_draft() -> Result<()
 
     let file = dir.path().join("vaultemort.json");
     let revoked = fs::read(&file)?;
-    let error = publish(sealed, &state.network)
+    let error = publish(sealed, &state.network, None)
         .await
         .err()
         .expect("a stale draft");

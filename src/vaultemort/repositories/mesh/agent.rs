@@ -174,8 +174,7 @@ async fn connect_sync_and_disconnect(
         result = watch_document(directory, agent, &mut mesh, verified, report) => result,
     };
 
-    let short_lived_receiver = matches!(agent.schedule, Schedule::Once | Schedule::Interval(_));
-    if result.is_ok() && short_lived_receiver {
+    if result.is_ok() && !live {
         let confirmation_window = check_timeout.min(Duration::from_secs(1));
         tokio::select! {
             _ = time::sleep(confirmation_window) => (),
@@ -197,7 +196,13 @@ async fn watch_document(
     let mut events = mesh.doc.subscribe().await?;
     let bootstrap = net::bootstrap_peers(&agent.network, agent.member.root, &agent.member.peers);
     let mut peers = net::load_peers(directory, mesh, &bootstrap).await?;
-    net::connect(mesh).await?;
+
+    let connected_by_announcement = matches!(agent.schedule, Schedule::Confirm(_))
+        && publish_newer_local_vault(directory, &agent.member, mesh).await?;
+
+    if !connected_by_announcement {
+        net::connect(mesh).await?;
+    }
 
     let mut tracker = PublicationTracker::default();
     let mut tick = time::interval(Duration::from_millis(500));
@@ -209,7 +214,7 @@ async fn watch_document(
     let mut peer_confirmations = JoinSet::new();
     let mut pending = HashSet::new();
     let mut failed_peers = HashSet::new();
-    let mut confirmed_hash = None;
+    let mut peer_confirmation = None;
 
     loop {
         tokio::select! {
@@ -217,7 +222,7 @@ async fn watch_document(
                 let (peer, hash, confirmation) = result?;
                 pending.remove(&(peer, hash));
                 match confirmation {
-                    Ok(()) => confirmed_hash = Some(hash),
+                    Ok(()) => peer_confirmation = Some((peer, hash)),
                     Err(error) => report(AgentEvent::Retry(format!("confirmation from {peer}: {error:#}"))),
                 }
             }
@@ -290,16 +295,32 @@ async fn watch_document(
             continue;
         };
 
+        let confirmed_peer = peer_confirmation
+            .filter(|(_, confirmed_hash)| *confirmed_hash == hash)
+            .map(|(peer, _)| peer);
+
         let ready = match agent.schedule {
             Schedule::Confirm(expected) => {
                 ensure!(hash == expected, crate::PublishError::StaleDraft);
-                confirmed_hash == Some(hash)
+                confirmed_peer.is_some()
             }
             Schedule::Once if !synced_with_peer => {
-                for peer in failed_peers.drain() {
-                    request_confirmation(mesh, peer, hash, &mut pending, &mut peer_confirmations);
-                }
-                confirmed_hash == Some(hash)
+                let Some(peer) = confirmed_peer else {
+                    for peer in failed_peers.drain() {
+                        request_confirmation(
+                            mesh,
+                            peer,
+                            hash,
+                            &mut pending,
+                            &mut peer_confirmations,
+                        );
+                    }
+                    continue;
+                };
+
+                report(AgentEvent::Synced(peer));
+                net::remember_peer(&mut peers, directory, mesh, peer).await?;
+                true
             }
             _ => synced_with_peer,
         };
