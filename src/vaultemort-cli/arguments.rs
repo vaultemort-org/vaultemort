@@ -1,15 +1,15 @@
 use clap::{ArgAction, ArgMatches, Args, Parser, Subcommand, ValueEnum};
 use std::{
     ffi::OsString,
-    net::{IpAddr, SocketAddr},
+    net::SocketAddr,
     path::PathBuf,
     time::Duration,
 };
 use vaultemort::{
-    DEFAULT_PROBE_PORT,
+    DEFAULT_PROBE_PORT, PeerTarget, parse_peer, resolve_peers,
     usecases::{
         publish_vault::Operation,
-        start_agent::{EndpointAddr, EndpointId, NetworkConfig, RelayMode},
+        start_agent::{NetworkConfig, RelayMode},
     },
 };
 
@@ -209,27 +209,8 @@ pub(super) struct PublishOptions {
     remove_member: Vec<String>,
 }
 
-#[derive(Clone)]
-enum PeerTarget {
-    Endpoint(EndpointAddr),
-    Probe(IpAddr, Option<u16>),
-}
-
 pub(super) fn network_config(options: NetworkOptions) -> NetworkConfig {
-    let mut peers = Vec::new();
-    let mut probe_peers = Vec::new();
-
-    for target in options.peers {
-        match target {
-            PeerTarget::Endpoint(addr) => peers.push(addr),
-            PeerTarget::Probe(ip, port) => {
-                let port = port.unwrap_or(options.probe_port);
-                if port != 0 {
-                    probe_peers.push(SocketAddr::new(ip, port));
-                }
-            }
-        }
-    }
+    let (peers, probe_peers) = resolve_peers(options.peers, options.probe_port);
 
     NetworkConfig {
         bind: options.bind,
@@ -293,34 +274,6 @@ fn parse_duration(value: &str) -> Result<Duration, String> {
 
     let duration = Duration::from_millis(millis);
     Ok(duration)
-}
-
-fn parse_peer(value: &str) -> Result<PeerTarget, String> {
-    let trimmed = value.trim();
-    if let Some((id, socket)) = trimmed.split_once('@') {
-        let id: EndpointId = id.parse().map_err(|_| "invalid iroh endpoint ID")?;
-        let address: SocketAddr = socket.parse().map_err(|_| "expected IP:port after @")?;
-        let target = PeerTarget::Endpoint(EndpointAddr::new(id).with_ip_addr(address));
-        return Ok(target);
-    }
-
-    if let Ok(id) = trimmed.parse::<EndpointId>() {
-        let target = PeerTarget::Endpoint(EndpointAddr::new(id));
-        return Ok(target);
-    }
-
-    if let Ok(addr) = trimmed.parse::<SocketAddr>() {
-        let target = PeerTarget::Probe(addr.ip(), Some(addr.port()));
-        return Ok(target);
-    }
-
-    let bare = trimmed.trim_start_matches('[').trim_end_matches(']');
-    if let Ok(ip) = bare.parse::<IpAddr>() {
-        let target = PeerTarget::Probe(ip, None);
-        return Ok(target);
-    }
-
-    Err("expected <ID>, <ID@IP:port>, <IP>, or <IP:port>".to_owned())
 }
 
 fn relay_mode(value: &str) -> Result<RelayMode, String> {

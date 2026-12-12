@@ -25,7 +25,7 @@ use iroh_mdns_address_lookup::{DiscoveryEvent, MdnsAddressLookup};
 use n0_future::{Stream, StreamExt};
 use std::{
     collections::BTreeMap,
-    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     path::Path,
     pin::Pin,
     time::Duration,
@@ -44,6 +44,12 @@ const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
 pub const DEFAULT_PROBE_PORT: u16 = 11204;
 
 #[derive(Clone)]
+pub enum PeerTarget {
+    Endpoint(EndpointAddr),
+    Probe(IpAddr, Option<u16>),
+}
+
+#[derive(Clone)]
 pub struct NetworkConfig {
     pub bind: Vec<SocketAddr>,
     pub relay: RelayMode,
@@ -53,6 +59,56 @@ pub struct NetworkConfig {
     pub probe_peers: Vec<SocketAddr>,
     pub probe_port: u16,
     pub check_timeout: Duration,
+}
+
+pub fn parse_peer(value: &str) -> Result<PeerTarget, &'static str> {
+    let value = value.trim();
+
+    if let Some((id, socket)) = value.split_once('@') {
+        let id = id.parse().map_err(|_| "invalid iroh endpoint ID")?;
+        let address = socket.parse().map_err(|_| "expected IP:port after @")?;
+        let endpoint = EndpointAddr::new(id).with_ip_addr(address);
+
+        return Ok(PeerTarget::Endpoint(endpoint));
+    }
+
+    if let Ok(id) = value.parse::<EndpointId>() {
+        return Ok(PeerTarget::Endpoint(EndpointAddr::new(id)));
+    }
+
+    if let Ok(addr) = value.parse::<SocketAddr>() {
+        return Ok(PeerTarget::Probe(addr.ip(), Some(addr.port())));
+    }
+
+    let bare_ip = value.trim_start_matches('[').trim_end_matches(']');
+    let ip = bare_ip
+        .parse()
+        .map_err(|_| "expected <ID>, <ID@IP:port>, <IP>, or <IP:port>")?;
+
+    Ok(PeerTarget::Probe(ip, None))
+}
+
+pub fn resolve_peers(
+    targets: Vec<PeerTarget>,
+    probe_port: u16,
+) -> (Vec<EndpointAddr>, Vec<SocketAddr>) {
+    let mut peers = Vec::new();
+    let mut probe_peers = Vec::new();
+
+    for target in targets {
+        match target {
+            PeerTarget::Endpoint(addr) => peers.push(addr),
+            PeerTarget::Probe(ip, port) => {
+                let port = port.unwrap_or(probe_port);
+
+                if port != 0 {
+                    probe_peers.push(SocketAddr::new(ip, port));
+                }
+            }
+        }
+    }
+
+    (peers, probe_peers)
 }
 
 impl Default for NetworkConfig {
