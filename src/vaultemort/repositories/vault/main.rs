@@ -119,6 +119,7 @@ pub(crate) async fn publish(draft: SignedDraft, network: &NetworkConfig) -> Resu
         version,
     } = draft;
 
+    let hash = iroh_blobs::Hash::new(&bytes);
     let reader = member.clone();
     let receipt = storage::with_lock(&directory, move |replica| {
         ensure!(
@@ -147,6 +148,7 @@ pub(crate) async fn publish(draft: SignedDraft, network: &NetworkConfig) -> Resu
         .map_err(|source| PublishError::Broadcast { version, source })?;
 
     Ok(Publication {
+        hash,
         admins_version,
         version,
         vault_id: identity::vault_id(&member),
@@ -173,12 +175,11 @@ pub(crate) async fn accept_publication(
         };
 
         if let Some(accepted) = storage::accepted(replica, &member)? {
-            let current = accepted.vault.content;
-            if candidate.content == current {
+            if accepted.bytes == bytes {
                 return Ok(None);
             }
 
-            if !supersedes(&member, &candidate.content, &current) {
+            if !supersedes(&member, &candidate.content, &accepted.vault.content) {
                 return Ok(Some(
                     "the selected publication is older or conflicts with the accepted version",
                 ));

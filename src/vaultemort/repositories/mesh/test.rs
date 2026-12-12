@@ -133,7 +133,10 @@ async fn waits_for_the_selected_authorization_even_after_later_local_edits() -> 
     assert!(!publish_newer_local_vault(&root.directory, &member, &mesh).await?);
 
     let mut tracker = PublicationTracker::default();
-    assert!(check_selected(&mut tracker, &root.directory, &member, &mesh, |_| {}).await?);
+    assert_eq!(
+        check_selected(&mut tracker, &root.directory, &member, &mesh, |_| {}).await?,
+        Some(selected)
+    );
     assert_eq!(
         fs::read(root.directory.join("vaultemort.json"))?,
         updated_admins

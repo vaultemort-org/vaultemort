@@ -216,6 +216,7 @@ async fn sync_replica(
 ) -> UsecaseResult<CancellationToken> {
     let stop = shutdown_signal()?;
     let params = sync_vault::RawParams {
+        confirm: None,
         directory,
         network,
         token,
