@@ -49,6 +49,7 @@ pub struct VaultVersion {
 }
 
 pub struct Publication {
+    pub hash: iroh_blobs::Hash,
     pub vault_id: String,
     pub admins_version: u64,
     pub version: u64,
