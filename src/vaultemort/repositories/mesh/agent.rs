@@ -44,35 +44,22 @@ pub(crate) async fn open_agent(
     schedule: Schedule,
     network: NetworkConfig,
 ) -> Result<Arc<Agent>> {
-    let member = member.clone();
-    let in_memory = matches!(storage, Storage::Memory(_));
+    let Some(claim) = storage::claim(storage, Role::Agent).await? else {
+        return Err(Rejection::AgentRunning.into());
+    };
 
-    let agent = storage::with_lock(storage, move |replica| {
-        ensure!(
-            storage::matches_topic(replica, &member.topic)?,
-            Rejection::WrongVault
-        );
+    let accepted = read_accepted(storage, member).await?;
+    let needs_initial_sync = matches!(storage, Storage::Memory(_)) && accepted.is_none();
 
-        let lease =
-            storage::try_lease(replica, LeaseKind::Agent)?.ok_or(Rejection::AgentRunning)?;
+    let agent = Agent {
+        needs_initial_sync,
+        member: member.clone(),
+        network,
+        schedule,
+        _claim: claim,
+    };
 
-        let accepted = storage::accepted(replica, &member)?;
-        let needs_initial_sync = in_memory && accepted.is_none();
-
-        let agent = Agent {
-            needs_initial_sync,
-            member,
-            network,
-            schedule,
-            _lease: lease,
-        };
-
-        Ok(Arc::new(agent))
-    })
-    .await?;
-
-    wait_for_broadcast(storage).await?;
-
+    let agent = Arc::new(agent);
     Ok(agent)
 }
 
@@ -427,14 +414,9 @@ async fn local_hash_for_confirmation(
         return Ok(None);
     }
 
-    let member = member.clone();
-    let hash = storage::with_lock(storage, move |replica| {
-        let accepted = storage::accepted(replica, &member)?;
-        let hash = accepted.map(|local| Hash::new(local.bytes));
-        Ok(hash)
-    })
-    .await?;
+    let accepted = read_accepted(storage, member).await?;
 
+    let hash = accepted.map(|local| Hash::new(local.bytes));
     Ok(hash)
 }
 
@@ -448,27 +430,5 @@ fn request_confirmation(
     if pending.insert((peer, hash)) {
         let confirmation = net::wait_for_confirmation(mesh, peer, hash);
         confirmations.spawn(async move { (peer, hash, confirmation.await) });
-    }
-}
-
-async fn wait_for_broadcast(storage: &Storage) -> Result<()> {
-    let started = time::Instant::now();
-
-    loop {
-        let available = storage::with_lock(storage, |replica| {
-            let lease = storage::try_lease(replica, LeaseKind::Broadcast)?;
-            Ok(lease.is_some())
-        })
-        .await?;
-
-        if available {
-            return Ok(());
-        }
-
-        ensure!(
-            started.elapsed() < Duration::from_secs(5),
-            "another broadcast is still running"
-        );
-        time::sleep(Duration::from_millis(50)).await;
     }
 }

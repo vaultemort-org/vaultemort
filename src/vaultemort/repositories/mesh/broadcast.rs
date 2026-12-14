@@ -5,17 +5,8 @@ pub(crate) async fn broadcast(
     network: &NetworkConfig,
     member: &Member,
 ) -> Result<()> {
-    let lease = storage::with_lock(storage, |replica| {
-        let Some(_agent) = storage::try_lease(replica, LeaseKind::Agent)? else {
-            return Ok(None);
-        };
-
-        storage::try_lease(replica, LeaseKind::Broadcast)
-    })
-    .await?;
-
     // A running agent observes the replacement on its next check.
-    let Some(_lease) = lease else {
+    let Some(_claim) = storage::claim(storage, Role::Broadcast).await? else {
         return Ok(());
     };
 

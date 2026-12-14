@@ -304,11 +304,9 @@ mod when_an_agent_owns_the_replica {
         let file = dir.path().join("vaultemort.json");
         let before = fs::read(&file)?;
         let storage = Storage::file(&owner.vault_file);
-        let _agent = storage::with_lock(&storage, |replica| {
-            storage::try_lease(replica, storage::LeaseKind::Agent)
-        })
-        .await?
-        .unwrap();
+        let _agent = storage::claim(&storage, storage::Role::Agent)
+            .await?
+            .unwrap();
 
         let result = publish_vault_usecase(RawParams {
             confirm: true,

@@ -2,28 +2,29 @@ mod main;
 
 use super::mesh;
 use crate::{
-    Member, SignedVault, Storage, SyncOptions, VaultContent,
+    Member, MeshTopic, SignedVault, Storage, SyncOptions, VaultContent,
     utils::{
-        error::Rejection,
+        error::{Rejection, StorageError},
         identity,
-        storage::{self, Replica},
+        storage::{self, Snapshot},
         vault as vault_utils,
     },
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use iroh::EndpointId;
 use iroh_blobs::Hash;
+use serde::Deserialize;
 use std::{collections::BTreeMap, sync::Arc};
 
 pub(super) use main::supersedes;
 pub(crate) use main::{
-    accept_publication, check_topic, commit, id, open, open_or_create, open_synced, read_changed,
-    require_admin, require_version, status, version,
+    accept_publication, check_topic, commit, id, open, open_or_create, open_synced, read_accepted,
+    read_changed, require_admin, require_version, status, version,
 };
 
 pub(crate) struct Vault {
     storage: Storage,
-    pub(super) revision: Option<Hash>,
+    pub(super) snapshot: Snapshot,
     previous: Option<SignedVault>,
     pub(super) member: Member,
     pub(super) content: VaultContent,
@@ -34,10 +35,15 @@ pub(crate) struct Vault {
 pub(crate) struct SignedDraft {
     storage: Storage,
     member: Member,
-    base: Option<Hash>,
+    base: Snapshot,
     bytes: Vec<u8>,
     admins_version: u64,
     version: u64,
+}
+
+pub(crate) struct AcceptedVault {
+    pub vault: SignedVault,
+    pub bytes: Vec<u8>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

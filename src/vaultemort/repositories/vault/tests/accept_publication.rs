@@ -1,5 +1,27 @@
 use super::*;
 
+mod when_the_peer_sends_the_same_bytes_as_the_file {
+    use super::*;
+
+    #[tokio::test]
+    async fn it_still_verifies_the_signature() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let state = root(dir.path());
+        let storage = Storage::file(&state.vault_file);
+        let member = member::get(state.token.as_deref())?;
+        publish_ops(&state, vec![]).await;
+        let mut vault: SignedVault = serde_json::from_slice(&fs::read(&state.vault_file)?)?;
+        vault.content.version += 1;
+        let bytes = serde_json::to_vec(&vault)?;
+        fs::write(&state.vault_file, &bytes)?;
+
+        let accepted = accept_publication(&storage, &member, &bytes, |_| {}).await?;
+
+        assert!(!accepted);
+        Ok(())
+    }
+}
+
 mod when_the_topic_or_root_differs {
     use super::*;
 

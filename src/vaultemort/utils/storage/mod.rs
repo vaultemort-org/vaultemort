@@ -1,10 +1,7 @@
 mod file;
 
-use crate::{
-    Member, MeshTopic, SignedVault,
-    utils::{identity, vault},
-};
-use anyhow::{Context, Result, anyhow, ensure};
+use crate::utils::error::StorageError;
+use anyhow::{Result, anyhow, ensure};
 use iroh_blobs::Hash;
 use nix::libc;
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -12,7 +9,6 @@ use nix::{
     errno::Errno,
     fcntl::{FcntlArg, fcntl},
 };
-use serde::Deserialize;
 use std::{
     fs::{DirBuilder, File, OpenOptions},
     io::{self, Read, Write},
@@ -26,7 +22,6 @@ use tempfile::NamedTempFile;
 use tokio::sync::{Mutex, OwnedMutexGuard};
 use url::Url;
 
-// Transactions hold the lock for milliseconds; a longer wait means a stuck process.
 const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Clones share a replica. Each call to `Storage::memory()` starts empty.
@@ -60,41 +55,120 @@ pub struct MemoryStorage {
     state: Arc<Mutex<MemoryState>>,
 }
 
+/// The stored vault bytes as read, and the revision a later write must still match.
+pub(crate) struct Snapshot {
+    pub bytes: Option<Vec<u8>>,
+    pub revision: Option<Hash>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Role {
+    Agent,
+    Broadcast,
+}
+
+/// Held for as long as the role is active.
+pub(crate) struct Claim {
+    _lease: Lease,
+}
+
+pub(crate) async fn read(storage: &Storage) -> Result<Snapshot> {
+    let bytes = with_lock(storage, |replica| {
+        let bytes = match replica {
+            Replica::File(file) => file.bytes.take(),
+            Replica::Memory(state) => state.bytes.clone(),
+        };
+        Ok(bytes)
+    })
+    .await?;
+
+    let revision = bytes.as_deref().map(Hash::new);
+    Ok(Snapshot { bytes, revision })
+}
+
+pub(crate) async fn revision(storage: &Storage) -> Result<Option<Hash>> {
+    let revision = with_lock(storage, |replica| Ok(current_revision(replica))).await?;
+    Ok(revision)
+}
+
+pub(crate) async fn write(storage: &Storage, snapshot: &Snapshot, bytes: Vec<u8>) -> Result<()> {
+    let expected = snapshot.revision;
+
+    with_lock(storage, move |replica| {
+        ensure!(current_revision(replica) == expected, StorageError::Stale);
+
+        activate(replica, bytes)?;
+        Ok(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+// A starting agent waits for an active broadcast and excludes new ones.
+pub(crate) async fn claim(storage: &Storage, role: Role) -> Result<Option<Claim>> {
+    let lease = with_lock(storage, move |replica| match role {
+        Role::Agent => try_lease(replica, Role::Agent),
+        Role::Broadcast => {
+            if try_lease(replica, Role::Agent)?.is_none() {
+                return Ok(None);
+            }
+
+            try_lease(replica, Role::Broadcast)
+        }
+    })
+    .await?;
+
+    let Some(lease) = lease else {
+        return Ok(None);
+    };
+
+    if matches!(role, Role::Agent) {
+        wait_for_broadcast(storage).await?;
+    }
+
+    Ok(Some(Claim { _lease: lease }))
+}
+
+pub(crate) fn requires_confirmation(storage: &Storage) -> bool {
+    matches!(storage, Storage::Memory(_))
+}
+
+pub(crate) async fn has_state(storage: &Storage) -> Result<bool> {
+    match storage {
+        Storage::File(path) => file::has_state(path),
+        Storage::Memory(memory) => {
+            let exists = memory.state.lock().await.bytes.is_some();
+            Ok(exists)
+        }
+    }
+}
+
+// support
 #[derive(Default)]
-pub(crate) struct MemoryState {
+struct MemoryState {
     bytes: Option<Vec<u8>>,
     agent: Weak<()>,
     broadcast: Weak<()>,
 }
 
-pub(crate) enum Replica {
+enum Replica {
     File(FileReplica),
     Memory(OwnedMutexGuard<MemoryState>),
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum LeaseKind {
-    Agent,
-    Broadcast,
-}
-
-pub(crate) enum Lease {
-    File { _lock: File },
-    Memory { _lock: Arc<()> },
-}
-
-pub(crate) struct FileReplica {
+struct FileReplica {
     path: PathBuf,
     bytes: Option<Vec<u8>>,
     _lock: File,
 }
 
-pub(crate) struct AcceptedVault {
-    pub vault: SignedVault,
-    pub bytes: Vec<u8>,
+enum Lease {
+    File { _lock: File },
+    Memory { _lock: Arc<()> },
 }
 
-pub(crate) async fn with_lock<T: Send + 'static>(
+async fn with_lock<T: Send + 'static>(
     storage: &Storage,
     action: impl FnOnce(&mut Replica) -> Result<T> + Send + 'static,
 ) -> Result<T> {
@@ -110,30 +184,21 @@ pub(crate) async fn with_lock<T: Send + 'static>(
             Ok(result)
         }
         Storage::Memory(memory) => {
-            let state = memory.state.clone().lock_owned().await;
-            action(&mut Replica::Memory(state))
+            let mut state = Replica::Memory(memory.state.clone().lock_owned().await);
+
+            let result = action(&mut state)?;
+            Ok(result)
         }
     }
 }
 
-pub(crate) fn requires_confirmation(storage: &Storage) -> bool {
-    matches!(storage, Storage::Memory(_))
-}
-
-pub(crate) async fn has_state(storage: &Storage) -> Result<bool> {
-    match storage {
-        Storage::File(path) => Ok(path.try_exists()?),
-        Storage::Memory(memory) => Ok(memory.state.lock().await.bytes.is_some()),
-    }
-}
-
-pub(crate) fn try_lease(replica: &mut Replica, kind: LeaseKind) -> Result<Option<Lease>> {
+fn try_lease(replica: &mut Replica, role: Role) -> Result<Option<Lease>> {
     match replica {
-        Replica::File(file) => file::try_lease(&file.path, kind),
+        Replica::File(file) => file::try_lease(&file.path, role),
         Replica::Memory(state) => {
-            let slot = match kind {
-                LeaseKind::Agent => &mut state.agent,
-                LeaseKind::Broadcast => &mut state.broadcast,
+            let slot = match role {
+                Role::Agent => &mut state.agent,
+                Role::Broadcast => &mut state.broadcast,
             };
             if slot.upgrade().is_some() {
                 return Ok(None);
@@ -146,56 +211,41 @@ pub(crate) fn try_lease(replica: &mut Replica, kind: LeaseKind) -> Result<Option
     }
 }
 
-pub(crate) fn matches_topic(replica: &Replica, topic: &MeshTopic) -> Result<bool> {
-    #[derive(Deserialize)]
-    struct Header {
-        vault_id: String,
-    }
+async fn wait_for_broadcast(storage: &Storage) -> Result<()> {
+    let started = Instant::now();
 
-    let Some(bytes) = accepted_bytes(replica) else {
-        return Ok(true);
-    };
+    loop {
+        let available = with_lock(storage, |replica| {
+            let lease = try_lease(replica, Role::Broadcast)?;
+            Ok(lease.is_some())
+        })
+        .await?;
 
-    let header: Header = serde_json::from_slice(bytes)?;
-    Ok(header.vault_id == identity::topic_vault_id(topic))
-}
-
-pub(crate) fn accepted(replica: &Replica, member: &Member) -> Result<Option<AcceptedVault>> {
-    let Some(bytes) = accepted_bytes(replica) else {
-        return Ok(None);
-    };
-
-    let vault = vault::verify(bytes, &identity::vault_id(member), member.root)
-        .context("invalid accepted vault")?;
-    let bytes = bytes.to_vec();
-    Ok(Some(AcceptedVault { vault, bytes }))
-}
-
-pub(crate) fn activate(replica: &mut Replica, bytes: Vec<u8>) -> Result<()> {
-    match replica {
-        Replica::File(file) => {
-            file::replace(&file.path, &bytes)?;
-            file.bytes = Some(bytes);
+        if available {
+            return Ok(());
         }
+
+        ensure!(
+            started.elapsed() < LOCK_TIMEOUT,
+            StorageError::BroadcastRunning
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+fn activate(replica: &mut Replica, bytes: Vec<u8>) -> Result<()> {
+    match replica {
+        Replica::File(file) => file::replace(&file.path, &bytes)?,
         Replica::Memory(state) => state.bytes = Some(bytes),
     }
 
     Ok(())
 }
 
-pub(crate) async fn revision(storage: &Storage) -> Result<Option<Hash>> {
-    let revision = with_lock(storage, |replica| Ok(active_revision(replica))).await?;
-    Ok(revision)
-}
-
-pub(crate) fn active_revision(replica: &Replica) -> Option<Hash> {
-    accepted_bytes(replica).map(Hash::new)
-}
-
-// support
-fn accepted_bytes(replica: &Replica) -> Option<&[u8]> {
-    match replica {
+fn current_revision(replica: &Replica) -> Option<Hash> {
+    let bytes = match replica {
         Replica::File(file) => file.bytes.as_deref(),
         Replica::Memory(state) => state.bytes.as_deref(),
-    }
+    };
+    bytes.map(Hash::new)
 }

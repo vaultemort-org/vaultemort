@@ -43,6 +43,16 @@ pub enum SyncError {
 }
 
 #[derive(Debug, Error)]
+pub(crate) enum StorageError {
+    #[error("the vault changed since it was read")]
+    Stale,
+    #[error("the vault file stayed locked by another process for 5s")]
+    Locked,
+    #[error("another broadcast is still running")]
+    BroadcastRunning,
+}
+
+#[derive(Debug, Error)]
 pub enum UsecaseError {
     #[error(transparent)]
     InvalidParams(#[from] Rejection),

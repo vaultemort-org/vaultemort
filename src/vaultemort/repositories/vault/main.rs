@@ -5,17 +5,12 @@ pub(crate) async fn check_topic(storage: &Storage, member: &Member) -> Result<()
         return Ok(());
     }
 
-    let topic = member.topic.clone();
+    let snapshot = storage::read(storage).await?;
 
-    storage::with_lock(storage, move |replica| {
-        ensure!(
-            storage::matches_topic(replica, &topic)?,
-            Rejection::WrongVault
-        );
-        Ok(())
-    })
-    .await?;
-
+    ensure!(
+        matches_topic(&snapshot, &member.topic)?,
+        Rejection::WrongVault
+    );
     Ok(())
 }
 
@@ -31,24 +26,16 @@ pub(crate) async fn open_synced(
 }
 
 pub(crate) async fn open(storage: &Storage, member: Member) -> Result<Vault> {
-    let handle = storage.clone();
+    let snapshot = storage::read(storage).await?;
 
-    let vault = storage::with_lock(storage, move |replica| {
-        load_vault(replica, handle, member, false)
-    })
-    .await?;
-
+    let vault = load_vault(snapshot, storage.clone(), member, false)?;
     Ok(vault)
 }
 
 pub(crate) async fn open_or_create(storage: &Storage, member: Member) -> Result<Vault> {
-    let handle = storage.clone();
+    let snapshot = storage::read(storage).await?;
 
-    let vault = storage::with_lock(storage, move |replica| {
-        load_vault(replica, handle, member, true)
-    })
-    .await?;
-
+    let vault = load_vault(snapshot, storage.clone(), member, true)?;
     Ok(vault)
 }
 
@@ -57,21 +44,34 @@ pub(crate) async fn read_changed(
     member: &Member,
     previous: Option<Hash>,
 ) -> Result<Option<Vault>> {
-    let handle = storage.clone();
-    let member = member.clone();
+    let snapshot = storage::read(storage).await?;
 
-    let changed = storage::with_lock(storage, move |replica| {
-        let current = storage::active_revision(replica);
-        let nothing_new = current.is_none() || current == previous;
-        if nothing_new {
-            return Ok(None);
-        }
+    let nothing_new = snapshot.revision.is_none() || snapshot.revision == previous;
+    if nothing_new {
+        return Ok(None);
+    }
 
-        load_vault(replica, handle, member, false).map(Some)
-    })
-    .await?;
+    let vault = load_vault(snapshot, storage.clone(), member.clone(), false)?;
+    Ok(Some(vault))
+}
 
-    Ok(changed)
+pub(crate) async fn read_accepted(
+    storage: &Storage,
+    member: &Member,
+) -> Result<Option<AcceptedVault>> {
+    let snapshot = storage::read(storage).await?;
+
+    ensure!(
+        matches_topic(&snapshot, &member.topic)?,
+        Rejection::WrongVault
+    );
+
+    let vault = verify_accepted(&snapshot, member)?;
+
+    let accepted = vault
+        .zip(snapshot.bytes)
+        .map(|(vault, bytes)| AcceptedVault { vault, bytes });
+    Ok(accepted)
 }
 
 pub(crate) fn is_admin(vault: &Vault) -> bool {
@@ -157,22 +157,9 @@ pub(crate) async fn publish(
 
     ensure!(!sync.shutdown.is_cancelled(), mesh::SyncError::Cancelled);
 
-    let reader = member.clone();
-    storage::with_lock(&storage, move |replica| {
-        ensure!(
-            storage::active_revision(replica) == base,
-            PublishError::StaleDraft
-        );
-        ensure!(
-            storage::matches_topic(replica, &reader.topic)?,
-            PublishError::StaleDraft
-        );
-
-        storage::accepted(replica, &reader)?;
-        storage::activate(replica, bytes)?;
-        Ok(())
-    })
-    .await?;
+    storage::write(&storage, &base, bytes)
+        .await
+        .map_err(stale_draft)?;
 
     if let Some(agent) = agent {
         wait_for_confirmation(&storage, &agent, sync, version).await?;
@@ -198,42 +185,39 @@ pub(crate) async fn accept_publication(
     bytes: &[u8],
     report: impl Fn(String),
 ) -> Result<bool> {
-    let member = member.clone();
-    let bytes = bytes.to_vec();
+    let snapshot = storage::read(storage).await?;
 
-    let rejection = storage::with_lock(storage, move |replica| {
-        if !storage::matches_topic(replica, &member.topic)? {
-            return Ok(Some("publication belongs to another vault"));
-        }
-
-        let Ok(candidate) = vault_utils::verify(&bytes, &identity::vault_id(&member), member.root)
-        else {
-            return Ok(Some("invalid signed publication for this replica"));
-        };
-
-        if let Some(accepted) = storage::accepted(replica, &member)? {
-            if accepted.bytes == bytes {
-                return Ok(None);
-            }
-
-            if !supersedes(&member, &candidate.content, &accepted.vault.content) {
-                return Ok(Some(
-                    "the selected publication is older or conflicts with the accepted version",
-                ));
-            }
-        }
-
-        storage::activate(replica, bytes)?;
-        Ok(None)
-    })
-    .await?;
-
-    if let Some(reason) = rejection {
-        report(reason.to_owned());
+    if !matches_topic(&snapshot, &member.topic)? {
+        report("publication belongs to another vault".to_owned());
         return Ok(false);
     }
 
-    Ok(true)
+    let Ok(candidate) = vault_utils::verify(bytes, &identity::vault_id(member), member.root) else {
+        report("invalid signed publication for this replica".to_owned());
+        return Ok(false);
+    };
+
+    if snapshot.bytes.as_deref() == Some(bytes) {
+        return Ok(true);
+    }
+
+    if let Some(accepted) = verify_accepted(&snapshot, member)?
+        && !supersedes(member, &candidate.content, &accepted.content)
+    {
+        report(
+            "the selected publication is older or conflicts with the accepted version".to_owned(),
+        );
+        return Ok(false);
+    }
+
+    match storage::write(storage, &snapshot, bytes.to_vec()).await {
+        Ok(()) => Ok(true),
+        Err(error) if is_stale(&error) => {
+            report("the local vault changed while accepting a publication".to_owned());
+            Ok(false)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 pub(crate) fn supersedes(
@@ -269,17 +253,17 @@ async fn wait_for_confirmation(
 }
 
 fn load_vault(
-    replica: &Replica,
+    snapshot: Snapshot,
     storage: Storage,
     member: Member,
     create_if_missing: bool,
 ) -> Result<Vault> {
     ensure!(
-        storage::matches_topic(replica, &member.topic)?,
+        matches_topic(&snapshot, &member.topic)?,
         Rejection::WrongVault
     );
 
-    let previous = storage::accepted(replica, &member)?.map(|accepted| accepted.vault);
+    let previous = verify_accepted(&snapshot, &member)?;
 
     let content = match &previous {
         Some(vault) => vault.content.clone(),
@@ -291,7 +275,6 @@ fn load_vault(
         None => vault_utils::initial(identity::vault_id(&member), member.root),
     };
 
-    let revision = storage::active_revision(replica);
     let staged_secrets = BTreeMap::new();
 
     Ok(Vault {
@@ -299,10 +282,47 @@ fn load_vault(
         member,
         content,
         previous,
-        revision,
+        snapshot,
         staged_secrets,
         staged_labels: None,
     })
+}
+
+fn matches_topic(snapshot: &Snapshot, topic: &MeshTopic) -> Result<bool> {
+    #[derive(Deserialize)]
+    struct Header {
+        vault_id: String,
+    }
+
+    let Some(bytes) = &snapshot.bytes else {
+        return Ok(true);
+    };
+
+    let header: Header = serde_json::from_slice(bytes)?;
+    let matches = header.vault_id == identity::topic_vault_id(topic);
+    Ok(matches)
+}
+
+fn verify_accepted(snapshot: &Snapshot, member: &Member) -> Result<Option<SignedVault>> {
+    let Some(bytes) = &snapshot.bytes else {
+        return Ok(None);
+    };
+
+    let vault = vault_utils::verify(bytes, &identity::vault_id(member), member.root)
+        .context("invalid accepted vault")?;
+    Ok(Some(vault))
+}
+
+fn stale_draft(error: anyhow::Error) -> anyhow::Error {
+    if is_stale(&error) {
+        return PublishError::StaleDraft.into();
+    }
+
+    error
+}
+
+fn is_stale(error: &anyhow::Error) -> bool {
+    matches!(error.downcast_ref(), Some(StorageError::Stale))
 }
 
 fn seal(mut vault: Vault) -> Result<SignedDraft> {
@@ -357,7 +377,7 @@ fn seal(mut vault: Vault) -> Result<SignedDraft> {
     Ok(SignedDraft {
         storage: vault.storage,
         member: vault.member,
-        base: vault.revision,
+        base: vault.snapshot,
         bytes,
         admins_version: signed.content.admins_version,
         version: signed.content.version,

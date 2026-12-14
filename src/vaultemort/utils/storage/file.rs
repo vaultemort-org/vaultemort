@@ -22,6 +22,18 @@ pub(super) fn parse_path(value: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
+pub(super) fn has_state(path: &Path) -> Result<bool> {
+    let metadata = match path.symlink_metadata() {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+
+    ensure!(!metadata.is_symlink(), "the vault file cannot be a symlink");
+    ensure!(metadata.is_file(), "expected a regular vault file");
+    Ok(true)
+}
+
 pub(super) fn lock(path: &Path) -> Result<FileReplica> {
     validate_path(path)?;
     create_private_directories(parent(path))?;
@@ -38,11 +50,7 @@ pub(super) fn lock(path: &Path) -> Result<FileReplica> {
             break;
         }
 
-        ensure!(
-            started.elapsed() < LOCK_TIMEOUT,
-            "the vault file stayed locked by another process for {}s",
-            LOCK_TIMEOUT.as_secs()
-        );
+        ensure!(started.elapsed() < LOCK_TIMEOUT, StorageError::Locked);
         thread::sleep(Duration::from_millis(10));
     }
 
@@ -71,11 +79,11 @@ pub(super) fn lock(path: &Path) -> Result<FileReplica> {
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
-pub(super) fn try_lease(path: &Path, kind: LeaseKind) -> Result<Option<Lease>> {
+pub(super) fn try_lease(path: &Path, role: Role) -> Result<Option<Lease>> {
     let lock = open_lock(path)?;
-    let offset = match kind {
-        LeaseKind::Agent => 1,
-        LeaseKind::Broadcast => 2,
+    let offset = match role {
+        Role::Agent => 1,
+        Role::Broadcast => 2,
     };
     if !try_lock(&lock, offset)? {
         return Ok(None);
@@ -85,9 +93,9 @@ pub(super) fn try_lease(path: &Path, kind: LeaseKind) -> Result<Option<Lease>> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
-pub(super) fn try_lease(path: &Path, kind: LeaseKind) -> Result<Option<Lease>> {
+pub(super) fn try_lease(path: &Path, role: Role) -> Result<Option<Lease>> {
     let lock = open_lock(path)?;
-    if matches!(kind, LeaseKind::Agent) && !try_lock(&lock, 0)? {
+    if matches!(role, Role::Agent) && !try_lock(&lock, 0)? {
         return Ok(None);
     }
 
@@ -109,13 +117,11 @@ pub(super) fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
 fn validate_path(path: &Path) -> Result<()> {
     let name = path.as_os_str().as_encoded_bytes();
     ensure!(
-        path.file_name().is_some()
-            && !name.ends_with(b"/")
-            && !name.ends_with(b"/.")
-            && !path.is_dir(),
+        path.file_name().is_some() && !name.ends_with(b"/") && !name.ends_with(b"/."),
         "expected a vault filename, not a directory"
     );
 
+    has_state(path)?;
     Ok(())
 }
 

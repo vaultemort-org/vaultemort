@@ -9,11 +9,7 @@ mod when_a_broadcast_is_in_progress {
         let owner = root(dir.path());
         let storage = Storage::file(&owner.vault_file);
         let member = identity::parse_token(owner.token.as_deref())?;
-        let broadcast = storage::with_lock(&storage, |replica| {
-            storage::try_lease(replica, LeaseKind::Broadcast)
-        })
-        .await?
-        .unwrap();
+        let broadcast = storage::claim(&storage, Role::Broadcast).await?.unwrap();
 
         let agent = open_agent(&storage, &member, Schedule::Live, owner.network);
         tokio::pin!(agent);

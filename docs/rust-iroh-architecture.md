@@ -537,6 +537,13 @@ available where practical; their final CLI syntax is not specified here.
 
 ## Versions and concurrency
 
+For file and memory replicas, `storage::read` returns a snapshot of the bytes
+and their hash (or no revision for an empty replica). The vault repository
+verifies and prepares changes outside the lock. `storage::write` checks that
+the revision still matches and replaces the bytes in one locked operation.
+A concurrent change rejects the write. Publishers get `StaleDraft`; agents
+recheck the peer publication against the new local revision on the next pass.
+
 - `version` is Unix time in seconds.
 - `admins_version` changes when a root changes the admin list.
 - Compare accepted state lexicographically by:

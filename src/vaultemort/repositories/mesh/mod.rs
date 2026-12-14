@@ -2,14 +2,14 @@ mod agent;
 mod broadcast;
 mod sync;
 
-use super::vault::{accept_publication, supersedes};
+use super::vault::{accept_publication, read_accepted, supersedes};
 use crate::{
     Member, Storage,
     utils::{
         error::Rejection,
         identity,
         mesh::{self as net, Mesh},
-        storage::{self, LeaseKind},
+        storage::{self, Role},
         vault as vault_utils,
     },
 };
@@ -82,7 +82,7 @@ pub(crate) struct Agent {
     needs_initial_sync: bool,
     schedule: Schedule,
     network: NetworkConfig,
-    _lease: storage::Lease,
+    _claim: storage::Claim,
 }
 
 #[derive(Default)]

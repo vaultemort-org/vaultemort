@@ -97,7 +97,10 @@ pub(crate) async fn changed_environment(
         environment.insert(name.to_owned(), OsString::from_vec(value));
     }
 
-    let revision = vault.revision.context("missing accepted revision")?;
+    let revision = vault
+        .snapshot
+        .revision
+        .context("missing accepted revision")?;
 
     Ok(Some((revision, environment)))
 }

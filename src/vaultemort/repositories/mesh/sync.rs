@@ -5,9 +5,7 @@ pub(super) async fn publish_newer_local_vault(
     member: &Member,
     mesh: &Mesh,
 ) -> Result<bool> {
-    let reader = member.clone();
-    let local =
-        storage::with_lock(storage, move |replica| storage::accepted(replica, &reader)).await?;
+    let local = read_accepted(storage, member).await?;
     let Some(local) = local else {
         return Ok(false);
     };
