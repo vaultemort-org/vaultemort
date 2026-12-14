@@ -14,7 +14,7 @@ async fn starts_only_when_ready_and_stops_the_process_group_on_shutdown() {
 
     let started = dir.path().join("started");
     let app = Application {
-        prefix: "/app/".into(),
+        path: "/app/".into(),
         command: vec![
             "sh".into(),
             "-c".into(),

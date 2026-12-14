@@ -1,15 +1,15 @@
 use crate::utils::{
     encryption, identity,
     vault::{
-        self, decrypt_secrets_with_changed_readers, encrypt_and_sign, is_clock_behind, is_prefix,
-        is_secret_path,
+        self, decrypt_secrets_with_changed_readers, encrypt_and_sign, is_clock_behind,
+        is_directory_path, is_secret_path,
     },
 };
 use iroh::SecretKey;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[test]
-fn accepts_valid_secret_paths_and_directory_prefixes() {
+fn accepts_valid_secret_paths_and_directory_paths() {
     for valid in ["/KEY", "/app/KEY", "/app/db.host_1-a"] {
         assert!(is_secret_path(valid));
     }
@@ -17,10 +17,10 @@ fn accepts_valid_secret_paths_and_directory_prefixes() {
         assert!(!is_secret_path(invalid));
     }
     for valid in ["/", "/app/", "/app/sub/"] {
-        assert!(is_prefix(valid));
+        assert!(is_directory_path(valid));
     }
     for invalid in ["", "app/", "/app", "/app//", "/../"] {
-        assert!(!is_prefix(invalid));
+        assert!(!is_directory_path(invalid));
     }
 }
 
@@ -62,7 +62,7 @@ fn verifies_signed_vault_and_rejects_duplicate_keys_tampering_and_wrong_root() {
 }
 
 #[test]
-fn readers_are_the_admins_plus_whole_segment_prefix_grants() {
+fn readers_are_the_admins_plus_whole_segment_path_grants() {
     let admin = SecretKey::generate().public();
     let reader = SecretKey::generate().public();
 

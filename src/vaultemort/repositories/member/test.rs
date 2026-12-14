@@ -14,7 +14,7 @@ fn a_member_requires_a_valid_token_and_inherits_the_requester_root_and_topic() {
 }
 
 #[tokio::test]
-async fn lists_admins_under_the_root_prefix_and_forgets_empty_grants() -> Result<()> {
+async fn lists_admins_under_the_root_path_and_forgets_empty_grants() -> Result<()> {
     let dir = tempdir()?;
     let state = root(dir.path());
     publish(&state, vec![Operation::Set("/KEY".into(), "value".into())]).await;

@@ -7,7 +7,7 @@ pub async fn generate_member_id_usecase(raw_params: RawParams) -> UsecaseResult 
     if let Some(mut registration) = params.registration {
         member::add(
             &mut registration.vault,
-            registration.prefix,
+            registration.path,
             identity::id(&member),
         );
         vault::commit(registration.vault, &registration.network, None)

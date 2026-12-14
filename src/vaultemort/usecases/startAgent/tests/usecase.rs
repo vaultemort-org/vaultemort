@@ -45,7 +45,7 @@ async fn verifies_a_peer_before_launch_and_restarts_only_for_effective_environme
                 },
                 sync: SyncMode::Live,
                 interval: None,
-                prefix: None,
+                path: None,
                 command: Vec::new(),
             };
             start_agent_usecase(params).await
@@ -83,7 +83,7 @@ async fn verifies_a_peer_before_launch_and_restarts_only_for_effective_environme
                 report: |_| {},
                 sync: SyncMode::Interval,
                 interval: Some(Duration::from_millis(350)),
-                prefix: Some("/app/".into()),
+                path: Some("/app/".into()),
                 command,
             };
             start_agent_usecase(params).await
@@ -251,7 +251,7 @@ fn agent_request<F: Fn(AgentEvent) + Sync>(
         report,
         sync: SyncMode::Live,
         interval: None,
-        prefix: None,
+        path: None,
         command: Vec::new(),
     }
 }

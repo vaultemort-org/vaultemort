@@ -16,7 +16,7 @@ pub(super) struct Params {
 pub(super) struct Registration {
     pub vault: Vault,
     pub network: NetworkConfig,
-    pub prefix: String,
+    pub path: String,
 }
 
 pub(super) async fn parse_params(raw_params: RawParams) -> Result<Params> {
@@ -28,7 +28,7 @@ pub(super) async fn parse_params(raw_params: RawParams) -> Result<Params> {
         .map(|addr| addr.id)
         .collect();
 
-    let Some(prefix) = raw_params.add_to else {
+    let Some(path) = raw_params.add_to else {
         return Ok(Params {
             requester: member::get(token)?,
             peers,
@@ -36,7 +36,7 @@ pub(super) async fn parse_params(raw_params: RawParams) -> Result<Params> {
         });
     };
 
-    if !vault_utils::is_prefix(&prefix) {
+    if !vault_utils::is_directory_path(&path) {
         return Err(ParamError::InvalidPath.into());
     }
 
@@ -48,7 +48,7 @@ pub(super) async fn parse_params(raw_params: RawParams) -> Result<Params> {
     let registration = Registration {
         vault,
         network: raw_params.network,
-        prefix,
+        path,
     };
 
     Ok(Params {

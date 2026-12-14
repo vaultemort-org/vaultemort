@@ -18,11 +18,11 @@ pub enum Rejection {
     UnreadableSecret,
     #[error("the local clock is behind the accepted version")]
     ClockBehind,
-    #[error("expected an absolute secret path or a directory prefix ending in /")]
+    #[error("expected an absolute secret path or a directory path ending in /")]
     InvalidPath,
     #[error("a pinned root's enrollment cannot be removed")]
     RootEnrollment,
-    #[error("expected a path prefix and a nonempty application command together")]
+    #[error("expected a directory path and a nonempty application command together")]
     InvalidCommand,
     #[error("synchronization durations must be greater than zero")]
     InvalidDuration,

@@ -4,19 +4,19 @@ pub struct RawParams {
     pub token: Option<String>,
     pub directory: PathBuf,
     pub network: NetworkConfig,
-    pub prefix: String,
+    pub path: String,
     pub id: String,
 }
 
 pub(super) struct Params {
     pub vault: Vault,
     pub network: NetworkConfig,
-    pub prefix: String,
+    pub path: String,
     pub id: EndpointId,
 }
 
 pub(super) async fn parse_params(raw_params: RawParams) -> Result<Params> {
-    if !vault_utils::is_prefix(&raw_params.prefix) {
+    if !vault_utils::is_directory_path(&raw_params.path) {
         return Err(ParamError::InvalidPath.into());
     }
     let id = identity::parse_id(&raw_params.id).map_err(|_| ParamError::InvalidId)?;
@@ -28,7 +28,7 @@ pub(super) async fn parse_params(raw_params: RawParams) -> Result<Params> {
     Ok(Params {
         vault,
         network: raw_params.network,
-        prefix: raw_params.prefix,
+        path: raw_params.path,
         id,
     })
 }

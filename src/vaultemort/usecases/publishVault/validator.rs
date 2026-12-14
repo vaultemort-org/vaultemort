@@ -77,19 +77,19 @@ fn validate_operations(operations: Vec<Operation>) -> Result<Vec<ValidatedOperat
                 }
                 validated.push(ValidatedOperation::Delete(path));
             }
-            Operation::AddMember(prefix, id) => {
-                if !vault_utils::is_prefix(&prefix) {
+            Operation::AddMember(path, id) => {
+                if !vault_utils::is_directory_path(&path) {
                     return Err(ParamError::InvalidPath);
                 }
                 let id = identity::parse_id(&id).map_err(|_| ParamError::InvalidId)?;
-                validated.push(ValidatedOperation::AddMember(prefix, id));
+                validated.push(ValidatedOperation::AddMember(path, id));
             }
-            Operation::RemoveMember(prefix, id) => {
-                if !vault_utils::is_prefix(&prefix) {
+            Operation::RemoveMember(path, id) => {
+                if !vault_utils::is_directory_path(&path) {
                     return Err(ParamError::InvalidPath);
                 }
                 let id = identity::parse_id(&id).map_err(|_| ParamError::InvalidId)?;
-                validated.push(ValidatedOperation::RemoveMember(prefix, id));
+                validated.push(ValidatedOperation::RemoveMember(path, id));
             }
             Operation::SetLabel(id, text) => {
                 let id = identity::parse_id(&id).map_err(|_| ParamError::InvalidId)?;

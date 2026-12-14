@@ -8,7 +8,7 @@ async fn rejects_a_missing_command_before_watching_for_a_vault() {
         directory: state.directory.clone(),
         token: state.token.clone(),
         shutdown: CancellationToken::new(),
-        prefix: "/app/".into(),
+        path: "/app/".into(),
         command: Vec::new(),
     };
     let result = run_application_usecase(request).await;
@@ -29,7 +29,7 @@ async fn stops_the_running_application_when_a_replacement_vault_is_unreadable() 
         directory: state.directory.clone(),
         token: state.token.clone(),
         shutdown: CancellationToken::new(),
-        prefix: "/".into(),
+        path: "/".into(),
         command: vec![
             "sh".into(),
             "-c".into(),

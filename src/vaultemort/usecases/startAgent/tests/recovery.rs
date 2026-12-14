@@ -208,7 +208,7 @@ fn start_replica(
             report: |event| eprintln!("replica: {event:?}"),
             sync: SyncMode::Live,
             interval: None,
-            prefix: None,
+            path: None,
             command: Vec::new(),
         })
         .await

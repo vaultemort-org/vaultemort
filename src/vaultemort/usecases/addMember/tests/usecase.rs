@@ -1,7 +1,7 @@
 use super::*;
 
 #[tokio::test]
-async fn grants_one_prefix_without_exposing_other_paths() {
+async fn grants_one_path_without_exposing_other_paths() {
     let dir = tempdir().unwrap();
     let root = root(dir.path());
     publish(
@@ -20,11 +20,11 @@ async fn grants_one_prefix_without_exposing_other_paths() {
         token: Some(identity::token(&member)),
         ..root.clone()
     };
-    let grant = |issuer: &TestVault, prefix: &str| RawParams {
+    let grant = |issuer: &TestVault, path: &str| RawParams {
         directory: issuer.directory.clone(),
         token: issuer.token.clone(),
         network: issuer.network.clone(),
-        prefix: prefix.into(),
+        path: path.into(),
         id: identity::id(&member).to_string(),
     };
 
@@ -68,7 +68,7 @@ async fn only_publish_creates_a_vault() {
         directory: root.directory.clone(),
         token: root.token.clone(),
         network: root.network.clone(),
-        prefix: "/app/".into(),
+        path: "/app/".into(),
         id: identity::id(&member).to_string(),
     };
 

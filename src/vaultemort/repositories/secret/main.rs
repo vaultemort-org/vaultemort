@@ -71,7 +71,7 @@ pub(crate) fn delete(vault: &mut Vault, path: &str) {
 pub(crate) async fn changed_environment(
     directory: &Path,
     member: &Member,
-    prefix: &str,
+    directory_path: &str,
     previous: Option<PathBuf>,
 ) -> Result<Option<(PathBuf, Environment)>> {
     let Some(vault) = vault::read_changed(directory, member, previous).await? else {
@@ -82,8 +82,8 @@ pub(crate) async fn changed_environment(
     let mut environment = Environment::new();
 
     for (path, ciphertext) in &vault.content.secrets {
-        let is_readable_app_secret =
-            path.starts_with(prefix) && vault_utils::recipients(&vault.content, path).contains(&id);
+        let is_readable_app_secret = path.starts_with(directory_path)
+            && vault_utils::recipients(&vault.content, path).contains(&id);
         if !is_readable_app_secret {
             continue;
         }

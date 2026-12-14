@@ -61,8 +61,8 @@ Examples:
   vaultemort generate-member-id
   vaultemort generate-member-id --add-to /app/")]
     GenerateMemberId {
-        /// Grant the newly generated member read access to this prefix in one step.
-        #[arg(long, value_name = "PREFIX")]
+        /// Grant the newly generated member read access to this directory path in one step.
+        #[arg(long, value_name = "PATH")]
         add_to: Option<String>,
     },
 
@@ -77,16 +77,16 @@ Examples:
     #[command(after_help = "Example:\n  vaultemort remove-admin <ADMIN_ID>")]
     RemoveAdmin { id: String },
 
-    /// List member read grants by prefix.
+    /// List member read grants by path.
     Members,
 
-    /// Grant a member node ID read access to a secret path prefix.
+    /// Grant a member node ID read access to a directory path.
     #[command(after_help = "Example:\n  vaultemort add-member /app/ <MEMBER_ID>")]
-    AddMember { prefix: String, id: String },
+    AddMember { path: String, id: String },
 
     /// Revoke a member's read grant and re-encrypt affected secrets.
     #[command(after_help = "Example:\n  vaultemort remove-member /app/ <MEMBER_ID>")]
-    RemoveMember { prefix: String, id: String },
+    RemoveMember { path: String, id: String },
 
     /// Apply changes in order, commit the signed vault locally, and wait for a peer to confirm it.
     #[command(after_help = "\
@@ -118,10 +118,7 @@ Examples:
 
     /// Run a shell command with readable secrets as env vars, restarting on local changes.
     #[command(after_help = "Example:\n  vaultemort run /app/ 'exec ./my-app'")]
-    Run {
-        prefix: String,
-        shell_command: String,
-    },
+    Run { path: String, shell_command: String },
 
     /// Synchronize the replica over Iroh; optionally supervise an application after peer sync.
     #[command(after_help = "\
@@ -135,7 +132,7 @@ Examples:
         sync: Mode,
         #[arg(long, env = "VAULTEMORT_INTERVAL", value_parser = parse_duration)]
         interval: Option<Duration>,
-        prefix: Option<String>,
+        path: Option<String>,
         #[arg(last = true)]
         command: Vec<OsString>,
     },
@@ -197,9 +194,9 @@ pub(super) struct PublishOptions {
     set: Vec<String>,
     #[arg(long, value_name = "PATH")]
     delete: Vec<String>,
-    #[arg(long, num_args = 2, value_names = ["PREFIX", "ID"])]
+    #[arg(long, num_args = 2, value_names = ["PATH", "ID"])]
     add_member: Vec<String>,
-    #[arg(long, num_args = 2, value_names = ["PREFIX", "ID"])]
+    #[arg(long, num_args = 2, value_names = ["PATH", "ID"])]
     remove_member: Vec<String>,
 }
 

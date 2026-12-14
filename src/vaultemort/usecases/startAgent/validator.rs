@@ -14,7 +14,7 @@ pub struct RawParams<F> {
     pub report: F,
     pub sync: SyncMode,
     pub interval: Option<Duration>,
-    pub prefix: Option<String>,
+    pub path: Option<String>,
     pub command: Vec<OsString>,
 }
 
@@ -32,7 +32,7 @@ pub(super) async fn parse_params<F>(raw_params: RawParams<F>) -> Result<Params<F
     let member = member::get(raw_params.token.as_deref())?;
     vault::check_topic(&raw_params.directory, &member).await?;
 
-    let application = parse_application(raw_params.prefix, raw_params.command)?;
+    let application = parse_application(raw_params.path, raw_params.command)?;
 
     if raw_params.network.check_timeout.is_zero() {
         return Err(ParamError::InvalidDuration.into());
@@ -68,15 +68,15 @@ fn parse_schedule(sync: SyncMode, interval: Option<Duration>) -> Result<Schedule
 }
 
 fn parse_application(
-    prefix: Option<String>,
+    path: Option<String>,
     command: Vec<OsString>,
 ) -> Result<Option<Application>, ParamError> {
-    let runs_without_application = prefix.is_none() && command.is_empty();
+    let runs_without_application = path.is_none() && command.is_empty();
     if runs_without_application {
         return Ok(None);
     }
 
-    let Some(prefix) = prefix else {
+    let Some(path) = path else {
         return Err(ParamError::InvalidCommand);
     };
 
@@ -85,9 +85,9 @@ fn parse_application(
         return Err(ParamError::InvalidCommand);
     }
 
-    if !vault_utils::is_prefix(&prefix) {
+    if !vault_utils::is_directory_path(&path) {
         return Err(ParamError::InvalidPath);
     }
 
-    Ok(Some(Application { prefix, command }))
+    Ok(Some(Application { path, command }))
 }

@@ -133,8 +133,8 @@ definition; there are no role-specific read/write tickets.
 
 | Action | Example | Description |
 | --- | --- | --- |
-| `members` | `vaultemort members` | List path-prefix access grants and age public keys. |
-| `add-member` | `vaultemort add-member /app/ age1...` | Grant path-prefix read access and publish the updated vault. |
+| `members` | `vaultemort members` | List directory path access grants and age public keys. |
+| `add-member` | `vaultemort add-member /app/ age1...` | Grant directory path read access and publish the updated vault. |
 | `remove-member` | `vaultemort remove-member /app/ age1...` | Remove a grant and publish; other matching grants still apply. |
 
 ### Publishing
@@ -152,8 +152,8 @@ vaultemort publish \
 | --- | --- |
 | `--set <secret-path> <value>` | Add or replace a secret. |
 | `--delete <secret-path>` | Delete a secret. |
-| `--add-member <path-prefix> <age-public-key>` | Add an access grant. |
-| `--remove-member <path-prefix> <age-public-key>` | Remove an access grant. |
+| `--add-member <path> <age-public-key>` | Add an access grant. |
+| `--remove-member <path> <age-public-key>` | Remove an access grant. |
 
 Apply operations first to last, then encrypt, sign, and publish one complete
 vault. A failure before commit leaves the accepted vault unchanged.
@@ -207,7 +207,7 @@ Connect, synchronize, and disconnect periodically:
 vaultemort agent --sync interval --interval 5m
 ```
 
-Synchronize and manage an application using readable secrets beneath a prefix:
+Synchronize and manage an application using readable secrets beneath a path:
 
 ```bash
 vaultemort agent --sync live /app/ -- node server.js
@@ -340,7 +340,7 @@ Illustrative shape:
 ## Paths and access
 
 - Paths are hierarchical, separated by `/`.
-- Access is granted per path prefix, respecting whole segment boundaries.
+- Access is granted per directory path, respecting whole segment boundaries.
 - `/` grants read access to every secret.
 - `/app/` includes `/app/backend/TOKEN`, but not `/application/TOKEN`.
 - Grants are additive; there are no deny rules.
@@ -437,7 +437,7 @@ large ciphertext strings are not practical to review in a wallet dialog.
 
 ### Other access changes
 
-- Roots and admins may add or remove age public keys at path prefixes.
+- Roots and admins may add or remove age public keys at directory paths.
 - Compute recipients using the final access state of the publication.
 - Re-encrypt each secret whose effective recipient set changes.
 - The publisher must be able to decrypt affected secrets.
@@ -474,8 +474,8 @@ Operations:
 ```text
 --set <secret-path> <value>
 --delete <secret-path>
---add-member <path-prefix> <age-public-key>
---remove-member <path-prefix> <age-public-key>
+--add-member <path> <age-public-key>
+--remove-member <path> <age-public-key>
 ```
 
 Values are ordinary command-line arguments. Shell variables and command
@@ -638,7 +638,7 @@ default. Do not assume periodic mode is automatically more memory-efficient.
 
 - Perform initial synchronization before launching the command.
 - A fresh member waits for a valid vault.
-- Decrypt readable secrets beneath the selected prefix.
+- Decrypt readable secrets beneath the selected path.
 - Export them as environment variables, preserving the current `run` behavior.
 - Start the supplied command.
 - Restart only when the effective decrypted environment changes.

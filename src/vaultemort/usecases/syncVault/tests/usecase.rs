@@ -30,7 +30,7 @@ async fn syncs_once_from_a_peer_and_exits() {
         },
         sync: SyncMode::Live,
         interval: None,
-        prefix: None,
+        path: None,
         command: Vec::new(),
     };
     let seed_task = tokio::spawn(start_agent_usecase(seed_params));

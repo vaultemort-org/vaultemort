@@ -24,7 +24,7 @@ use tokio_util::sync::CancellationToken;
 pub(crate) use main::supervise;
 
 pub(crate) struct Application {
-    pub prefix: String,
+    pub path: String,
     pub command: Vec<OsString>,
 }
 

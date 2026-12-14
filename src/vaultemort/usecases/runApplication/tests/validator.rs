@@ -1,14 +1,14 @@
 use super::*;
 
 #[tokio::test]
-async fn checks_the_command_prefix_and_token_without_touching_the_replica() {
+async fn checks_the_application_path_and_token_without_touching_the_replica() {
     let dir = tempdir().unwrap();
     let directory = dir.path().join("absent");
-    let request = |token, prefix: &str, command: &[&str]| RawParams {
+    let request = |token, path: &str, command: &[&str]| RawParams {
         directory: directory.clone(),
         token,
         shutdown: CancellationToken::new(),
-        prefix: prefix.into(),
+        path: path.into(),
         command: command.iter().map(OsString::from).collect(),
     };
 
@@ -32,7 +32,7 @@ async fn checks_the_command_prefix_and_token_without_touching_the_replica() {
     let params = parse_params(request(member.token, "/app/", &["true"]))
         .await
         .unwrap();
-    assert_eq!(params.app.prefix, "/app/");
+    assert_eq!(params.app.path, "/app/");
     assert_eq!(params.app.command, [OsString::from("true")]);
     assert!(!directory.exists());
 }
@@ -46,7 +46,7 @@ async fn checks_the_bound_vault_topic_before_waiting_for_a_snapshot() {
         directory: root.directory.clone(),
         token,
         shutdown: CancellationToken::new(),
-        prefix: "/".into(),
+        path: "/".into(),
         command: vec!["true".into()],
     };
 

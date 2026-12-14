@@ -44,7 +44,8 @@ async fn a_member_without_a_grant_cannot_read_a_secret() -> Result<()> {
 }
 
 #[tokio::test]
-async fn exposes_only_prefixed_secrets_and_skips_an_unchanged_revision() -> Result<()> {
+async fn exposes_only_secrets_under_the_selected_path_and_skips_an_unchanged_revision() -> Result<()>
+{
     let dir = tempdir()?;
     let state = root(dir.path());
     publish(

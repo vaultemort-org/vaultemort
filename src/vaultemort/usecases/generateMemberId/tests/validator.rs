@@ -1,17 +1,17 @@
 use super::*;
 
 #[tokio::test]
-async fn checks_the_prefix_first_and_needs_an_admin_only_to_register() {
+async fn checks_the_path_first_and_needs_an_admin_only_to_register() {
     let dir = tempdir().unwrap();
     let directory = dir.path().join("absent");
-    let bad_prefix = RawParams {
+    let bad_path = RawParams {
         directory: directory.clone(),
         token: Some("invalid".into()),
         network: Default::default(),
         add_to: Some("/app".into()),
     };
     assert_eq!(
-        rejection(parse_params(bad_prefix).await),
+        rejection(parse_params(bad_path).await),
         ParamError::InvalidPath
     );
     assert!(!directory.exists());
@@ -52,5 +52,5 @@ async fn checks_the_prefix_first_and_needs_an_admin_only_to_register() {
     let Ok(registered) = parse_params(registration(&root)).await else {
         panic!("expected a registration")
     };
-    assert_eq!(registered.registration.unwrap().prefix, "/app/");
+    assert_eq!(registered.registration.unwrap().path, "/app/");
 }

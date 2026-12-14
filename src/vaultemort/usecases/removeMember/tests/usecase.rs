@@ -1,7 +1,7 @@
 use super::*;
 
 #[tokio::test]
-async fn revoking_a_prefix_reencrypts_its_secrets_for_the_remaining_readers() {
+async fn revoking_a_path_reencrypts_its_secrets_for_the_remaining_readers() {
     let dir = tempdir().unwrap();
     let root = root(dir.path());
     let owner = identity::parse_token(root.token.as_deref()).unwrap();
@@ -26,7 +26,7 @@ async fn revoking_a_prefix_reencrypts_its_secrets_for_the_remaining_readers() {
         directory: issuer.directory.clone(),
         token: issuer.token.clone(),
         network: issuer.network.clone(),
-        prefix: "/app/".into(),
+        path: "/app/".into(),
         id: identity::id(&member).to_string(),
     };
     let outsider = new_signer(&root).state;

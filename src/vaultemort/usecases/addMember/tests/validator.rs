@@ -5,11 +5,11 @@ async fn rejects_a_malformed_grant_before_opening_the_replica() {
     let dir = tempdir().unwrap();
     let directory = dir.path().join("absent");
     let valid_id = identity::id(&identity::issue_root()).to_string();
-    let grant = |prefix: &str, id: &str| RawParams {
+    let grant = |path: &str, id: &str| RawParams {
         directory: directory.clone(),
         token: None,
         network: Default::default(),
-        prefix: prefix.into(),
+        path: path.into(),
         id: id.into(),
     };
 
@@ -37,7 +37,7 @@ async fn a_grant_requires_an_admin_of_the_open_vault() {
         directory: issuer.directory.clone(),
         token: issuer.token.clone(),
         network: issuer.network.clone(),
-        prefix: "/app/".into(),
+        path: "/app/".into(),
         id: recipient_id.clone(),
     };
 
@@ -48,6 +48,6 @@ async fn a_grant_requires_an_admin_of_the_open_vault() {
         ParamError::Unauthorized
     );
     let params = parse_params(grant(&root)).await.unwrap();
-    assert_eq!(params.prefix, "/app/");
+    assert_eq!(params.path, "/app/");
     assert_eq!(params.id.to_string(), recipient_id);
 }

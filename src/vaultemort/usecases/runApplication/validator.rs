@@ -4,7 +4,7 @@ pub struct RawParams {
     pub token: Option<String>,
     pub directory: PathBuf,
     pub shutdown: CancellationToken,
-    pub prefix: String,
+    pub path: String,
     pub command: Vec<OsString>,
 }
 
@@ -23,7 +23,7 @@ pub(super) async fn parse_params(raw_params: RawParams) -> Result<Params> {
     if missing_program {
         return Err(ParamError::InvalidCommand.into());
     }
-    if !vault_utils::is_prefix(&raw_params.prefix) {
+    if !vault_utils::is_directory_path(&raw_params.path) {
         return Err(ParamError::InvalidPath.into());
     }
 
@@ -31,7 +31,7 @@ pub(super) async fn parse_params(raw_params: RawParams) -> Result<Params> {
     vault::check_topic(&raw_params.directory, &member).await?;
 
     let app = Application {
-        prefix: raw_params.prefix,
+        path: raw_params.path,
         command: raw_params.command,
     };
 

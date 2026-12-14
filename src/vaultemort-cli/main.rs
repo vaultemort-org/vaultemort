@@ -52,8 +52,8 @@ pub(super) async fn run(stop: &CancellationToken) -> UsecaseResult<i32> {
         Command::Members => {
             let members = list_members_usecase(ListMembers { directory, token }).await?;
 
-            for (prefix, id) in members {
-                println!("{prefix} {id}");
+            for (path, id) in members {
+                println!("{path} {id}");
             }
         }
 
@@ -88,7 +88,7 @@ pub(super) async fn run(stop: &CancellationToken) -> UsecaseResult<i32> {
         }
 
         Command::Run {
-            prefix,
+            path,
             shell_command,
         } => {
             cancel_on_signal(stop)?;
@@ -96,7 +96,7 @@ pub(super) async fn run(stop: &CancellationToken) -> UsecaseResult<i32> {
             let status = run_application_usecase(RunApplication {
                 directory,
                 token,
-                prefix,
+                path,
                 command: vec!["/bin/sh".into(), "-c".into(), shell_command.into()],
                 shutdown: stop.clone(),
             })
@@ -108,7 +108,7 @@ pub(super) async fn run(stop: &CancellationToken) -> UsecaseResult<i32> {
         Command::Agent {
             sync,
             interval,
-            prefix,
+            path,
             command,
         } => {
             cancel_on_signal(stop)?;
@@ -119,7 +119,7 @@ pub(super) async fn run(stop: &CancellationToken) -> UsecaseResult<i32> {
                 token,
                 interval,
                 sync: sync.into(),
-                prefix,
+                path,
                 command,
                 shutdown: stop.clone(),
                 report: report_agent_event,
@@ -167,12 +167,12 @@ pub(super) async fn run(stop: &CancellationToken) -> UsecaseResult<i32> {
             println!("published {}", publication.version);
         }
 
-        Command::AddMember { prefix, id } => {
+        Command::AddMember { path, id } => {
             let publication = add_member_usecase(AddMember {
                 directory,
                 token,
                 network,
-                prefix,
+                path,
                 id,
             })
             .await?;
@@ -180,12 +180,12 @@ pub(super) async fn run(stop: &CancellationToken) -> UsecaseResult<i32> {
             println!("published {}", publication.version);
         }
 
-        Command::RemoveMember { prefix, id } => {
+        Command::RemoveMember { path, id } => {
             let publication = remove_member_usecase(RemoveMember {
                 directory,
                 token,
                 network,
-                prefix,
+                path,
                 id,
             })
             .await?;

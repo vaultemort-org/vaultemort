@@ -54,7 +54,7 @@ async fn watch_for_changes(
         }
 
         let change =
-            changed_environment(directory, member, &app.prefix, state.revision.clone()).await;
+            changed_environment(directory, member, &app.path, state.revision.clone()).await;
         let (revision, environment) = match change {
             Ok(Some(change)) => change,
             Ok(None) => continue,
