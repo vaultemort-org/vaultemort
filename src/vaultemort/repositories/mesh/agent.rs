@@ -1,17 +1,16 @@
 use super::*;
 
-pub(crate) async fn should_refresh(
+pub(crate) async fn check_sync_timeout(
     storage: &Storage,
     options: &SyncOptions,
     requested: bool,
-) -> Result<bool> {
-    let refresh = requested
-        || (matches!(storage, Storage::Memory(_)) && !storage::has_state(storage).await?);
-    if refresh && options.network.check_timeout.is_zero() {
+) -> Result<()> {
+    let needs_sync = requested || is_empty_memory(storage).await?;
+    if needs_sync && options.network.check_timeout.is_zero() {
         return Err(Rejection::InvalidDuration.into());
     }
 
-    Ok(refresh)
+    Ok(())
 }
 
 pub(crate) async fn sync_if_empty(
@@ -19,7 +18,9 @@ pub(crate) async fn sync_if_empty(
     member: &Member,
     options: &SyncOptions,
 ) -> Result<()> {
-    if should_refresh(storage, options, false).await? {
+    check_sync_timeout(storage, options, false).await?;
+
+    if is_empty_memory(storage).await? {
         refresh(storage, member, options).await?;
     }
 
@@ -134,6 +135,13 @@ pub(crate) async fn synchronize(
 }
 
 // support
+async fn is_empty_memory(storage: &Storage) -> Result<bool> {
+    let in_memory = matches!(storage, Storage::Memory(_));
+
+    let empty = in_memory && !storage::has_state(storage).await?;
+    Ok(empty)
+}
+
 async fn network_session(
     storage: Storage,
     agent: Arc<Agent>,

@@ -11,7 +11,6 @@ pub struct RawParams {
 pub(super) struct Params {
     pub storage: Storage,
     pub sync: SyncOptions,
-    pub refresh: bool,
     pub member: Member,
     pub app: Application,
 }
@@ -33,7 +32,8 @@ pub(super) async fn parse_params(raw_params: RawParams) -> Result<Params> {
 
     vault::check_topic(&raw_params.storage, &member).await?;
 
-    let refresh = mesh::should_refresh(&raw_params.storage, &raw_params.sync, false).await?;
+    mesh::check_sync_timeout(&raw_params.storage, &raw_params.sync, false).await?;
+
     let app = Application {
         path: raw_params.path,
         command: raw_params.command,
@@ -42,7 +42,6 @@ pub(super) async fn parse_params(raw_params: RawParams) -> Result<Params> {
     Ok(Params {
         storage: raw_params.storage,
         sync: raw_params.sync,
-        refresh,
         member,
         app,
     })

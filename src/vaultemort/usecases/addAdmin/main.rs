@@ -6,6 +6,6 @@ pub async fn add_admin_usecase(raw_params: RawParams) -> UsecaseResult {
     let mut vault = params.vault;
     admin::add(&mut vault, params.id)?;
 
-    let publication = vault::commit(vault, &params.sync, params.confirm).await?;
+    let publication = vault::commit(vault, &params.sync).await?;
     Ok(publication)
 }

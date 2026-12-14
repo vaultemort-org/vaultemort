@@ -24,14 +24,13 @@ pub(super) async fn parse_params(raw_params: RawParams) -> Result<Params> {
     let member = member::get(raw_params.token.as_deref())?;
     vault::check_topic(&raw_params.storage, &member).await?;
 
-    let refresh =
-        mesh::should_refresh(&raw_params.storage, &raw_params.sync, raw_params.refresh).await?;
+    mesh::check_sync_timeout(&raw_params.storage, &raw_params.sync, raw_params.refresh).await?;
 
     Ok(Params {
         member,
         storage: raw_params.storage,
         sync: raw_params.sync,
         path: raw_params.path,
-        refresh,
+        refresh: raw_params.refresh,
     })
 }

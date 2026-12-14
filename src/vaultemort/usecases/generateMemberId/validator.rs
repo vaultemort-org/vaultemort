@@ -15,7 +15,6 @@ pub(super) struct Params {
 
 pub(super) struct Registration {
     pub vault: Vault,
-    pub confirm: bool,
     pub path: String,
 }
 
@@ -35,16 +34,9 @@ pub(super) async fn parse_params(raw_params: RawParams) -> Result<Params> {
     }
 
     let vault =
-        vault::open_synced(&raw_params.storage, requester.clone(), &raw_params.sync).await?;
-    vault::require_admin(&vault)?;
+        vault::open_for_update(&raw_params.storage, requester.clone(), &raw_params.sync).await?;
 
-    let confirm = storage::requires_confirmation(&raw_params.storage);
-
-    let registration = Registration {
-        vault,
-        confirm,
-        path,
-    };
+    let registration = Registration { vault, path };
 
     Ok(Params {
         requester,

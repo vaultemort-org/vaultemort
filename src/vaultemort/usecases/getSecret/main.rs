@@ -5,6 +5,8 @@ pub async fn get_secret_usecase(raw_params: RawParams) -> UsecaseResult {
 
     if params.refresh {
         mesh::refresh(&params.storage, &params.member, &params.sync).await?;
+    } else {
+        mesh::sync_if_empty(&params.storage, &params.member, &params.sync).await?;
     }
 
     let vault = vault::open(&params.storage, params.member).await?;

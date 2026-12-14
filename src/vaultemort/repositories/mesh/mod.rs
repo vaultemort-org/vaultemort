@@ -29,7 +29,7 @@ use tokio_util::sync::CancellationToken;
 
 pub use crate::utils::{error::SyncError, mesh::NetworkConfig};
 pub(crate) use agent::{
-    open_agent, refresh, should_refresh, sync_if_empty, sync_once, synchronize,
+    check_sync_timeout, open_agent, refresh, sync_if_empty, sync_once, synchronize,
 };
 pub(super) use broadcast::broadcast;
 

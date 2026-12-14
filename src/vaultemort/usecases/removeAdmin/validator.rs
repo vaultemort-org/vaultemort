@@ -9,7 +9,6 @@ pub struct RawParams {
 
 pub(super) struct Params {
     pub vault: Vault,
-    pub confirm: bool,
     pub sync: SyncOptions,
     pub id: EndpointId,
 }
@@ -21,13 +20,10 @@ pub(super) async fn parse_params(raw_params: RawParams) -> Result<Params> {
     let id = identity::parse_id(&raw_params.id).map_err(|_| ParamError::InvalidId)?;
     admin::require_removable(&root, id)?;
 
-    let vault = vault::open_synced(&raw_params.storage, root, &raw_params.sync).await?;
-
-    let confirm = storage::requires_confirmation(&raw_params.storage);
+    let vault = vault::open_for_update(&raw_params.storage, root, &raw_params.sync).await?;
 
     Ok(Params {
         vault,
-        confirm,
         sync: raw_params.sync,
         id,
     })

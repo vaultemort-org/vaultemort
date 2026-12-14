@@ -5,7 +5,12 @@ pub async fn publish_vault_usecase(raw_params: RawParams) -> UsecaseResult {
 
     let vault = apply_operations(params.vault, params.operations)?;
 
-    let publication = vault::commit(vault, &params.sync, params.confirm).await?;
+    let publication = if params.confirm {
+        vault::commit_confirmed(vault, &params.sync).await?
+    } else {
+        vault::commit(vault, &params.sync).await?
+    };
+
     Ok(publication)
 }
 

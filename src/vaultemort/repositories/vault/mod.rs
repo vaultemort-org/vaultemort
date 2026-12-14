@@ -18,8 +18,9 @@ use std::{collections::BTreeMap, sync::Arc};
 
 pub(super) use main::supersedes;
 pub(crate) use main::{
-    accept_publication, check_topic, commit, id, open, open_or_create, open_synced, read_accepted,
-    read_changed, require_admin, require_version, status, version,
+    accept_publication, check_topic, commit, commit_confirmed, id, open, open_for_update,
+    open_or_create, open_synced, read_accepted, read_changed, require_admin, require_version,
+    status, version,
 };
 
 pub(crate) struct Vault {

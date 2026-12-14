@@ -7,7 +7,7 @@ use crate::{
         admin, member,
         vault::{self, Vault},
     },
-    utils::{identity, storage},
+    utils::identity,
 };
 use anyhow::Result;
 use iroh::EndpointId;

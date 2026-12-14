@@ -25,6 +25,21 @@ pub(crate) async fn open_synced(
     Ok(vault)
 }
 
+pub(crate) async fn open_for_update(
+    storage: &Storage,
+    member: Member,
+    sync: &SyncOptions,
+) -> Result<Vault> {
+    if storage::requires_confirmation(storage) && sync.network.check_timeout.is_zero() {
+        return Err(Rejection::InvalidDuration.into());
+    }
+
+    let vault = open_synced(storage, member, sync).await?;
+    require_admin(&vault)?;
+
+    Ok(vault)
+}
+
 pub(crate) async fn open(storage: &Storage, member: Member) -> Result<Vault> {
     let snapshot = storage::read(storage).await?;
 
@@ -120,10 +135,19 @@ pub(crate) fn status(vault: &Vault) -> VaultStatus {
     }
 }
 
-pub(crate) async fn commit(vault: Vault, sync: &SyncOptions, confirm: bool) -> Result<Publication> {
+// In-memory replicas have no local copy to fall back on, so a peer must confirm.
+pub(crate) async fn commit(vault: Vault, sync: &SyncOptions) -> Result<Publication> {
+    let confirm = storage::requires_confirmation(&vault.storage);
     let draft = sign(vault).await?;
 
     let publication = publish(draft, sync, confirm).await?;
+    Ok(publication)
+}
+
+pub(crate) async fn commit_confirmed(vault: Vault, sync: &SyncOptions) -> Result<Publication> {
+    let draft = sign(vault).await?;
+
+    let publication = publish(draft, sync, true).await?;
     Ok(publication)
 }
 
