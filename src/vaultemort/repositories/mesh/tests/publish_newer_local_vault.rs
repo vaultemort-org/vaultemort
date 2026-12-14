@@ -4,23 +4,30 @@ mod when_the_encoding_differs {
     use super::*;
 
     #[tokio::test]
-    async fn it_broadcasts_the_committed_bytes() -> anyhow::Result<()> {
+    async fn it_adopts_the_selected_bytes_without_republishing() -> anyhow::Result<()> {
         let dir = tempfile::tempdir()?;
         let root = root(dir.path());
         let storage = Storage::file(&root.vault_file);
         let member = identity::parse_token(root.token.as_deref())?;
         publish(&root, vec![]).await;
-        publish(&root, vec![]).await;
         let local = fs::read(&root.vault_file)?;
         let different_encoding =
             serde_json::to_vec_pretty(&serde_json::from_slice::<crate::SignedVault>(&local)?)?;
         let mesh = open_mesh(&member.topic).await?;
-        net::publish(&mesh, different_encoding).await?;
+        let selected = Hash::new(&different_encoding);
+        net::publish(&mesh, different_encoding.clone()).await?;
+        let mut tracker = PublicationTracker::default();
 
         let published = publish_newer_local_vault(&storage, &member, &mesh).await?;
+        let accepted = check_selected(&mut tracker, &storage, &member, &mesh, |_| {}).await?;
+        let published_again = publish_newer_local_vault(&storage, &member, &mesh).await?;
 
-        assert!(published);
-        assert_eq!(net::selected_hash(&mesh).await?, Some(Hash::new(&local)));
+        assert_ne!(selected, Hash::new(&local));
+        assert!(!published);
+        assert_eq!(accepted, Some(selected));
+        assert_eq!(fs::read(&root.vault_file)?, different_encoding);
+        assert!(!published_again);
+        assert_eq!(net::selected_hash(&mesh).await?, Some(selected));
         net::close(mesh).await
     }
 }

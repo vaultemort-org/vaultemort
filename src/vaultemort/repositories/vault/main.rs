@@ -225,7 +225,9 @@ pub(crate) async fn accept_publication(
         return Ok(true);
     }
 
+    // Adopt the selected JSON encoding only when the entire signed vault matches.
     if let Some(accepted) = verify_accepted(&snapshot, member)?
+        && candidate != accepted
         && !supersedes(member, &candidate.content, &accepted.content)
     {
         report(

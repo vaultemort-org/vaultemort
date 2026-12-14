@@ -26,7 +26,6 @@ pub(super) async fn publish_newer_local_vault(
         };
 
         if let Ok(peer) = vault_utils::verify(&bytes, &identity::vault_id(member), member.root)
-            && peer.content != local.vault.content
             && !supersedes(member, &local.vault.content, &peer.content)
         {
             return Ok(false);

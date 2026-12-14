@@ -212,7 +212,8 @@ async fn connect_sync_and_disconnect(
         result = watch_document(storage, agent, &mut mesh, verified, report) => result,
     };
 
-    if result.is_ok() && !live {
+    // A receiving peer stays online briefly so the publisher can fetch its confirmation.
+    if result.is_ok() && matches!(agent.schedule, Schedule::Once | Schedule::Interval(_)) {
         let confirmation_window = check_timeout.min(Duration::from_secs(1));
         tokio::select! {
             _ = time::sleep(confirmation_window) => (),
@@ -292,22 +293,23 @@ async fn watch_document(
                         }
 
                         if let Err(error) = sync.result {
-                            if matches!(agent.schedule, Schedule::Once) {
-                                failed_peers.insert(sync.peer);
-                            }
-
                             let message = format!("unable to synchronize with {}: {error}", sync.peer);
                             report(AgentEvent::Retry(message));
-                            continue;
-                        }
+                            if !matches!(agent.schedule, Schedule::Once) {
+                                continue;
+                            }
 
-                        report(AgentEvent::Synced(sync.peer));
-                        inspected_peer_selection = true;
-                        net::remember_peer(mesh, sync.peer).await;
-                        let published =
-                            publish_newer_local_vault(storage, &agent.member, mesh).await?;
-                        synced_with_peer = !published;
-                        last_verified_hash = None;
+                            // Try confirmation in this iteration, even for deadlines shorter than a tick.
+                            failed_peers.insert(sync.peer);
+                        } else {
+                            report(AgentEvent::Synced(sync.peer));
+                            inspected_peer_selection = true;
+                            net::remember_peer(mesh, sync.peer).await;
+                            let published =
+                                publish_newer_local_vault(storage, &agent.member, mesh).await?;
+                            synced_with_peer = !published;
+                            last_verified_hash = None;
+                        }
                     }
                     LiveEvent::ContentReady { .. }
                     | LiveEvent::InsertRemote { .. }
