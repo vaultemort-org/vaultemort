@@ -1,21 +1,20 @@
 use super::*;
 
-pub async fn publish_vault_usecase(
-    raw_params: RawParams<impl Fn(AgentEvent) + Sync>,
-) -> UsecaseResult {
+pub async fn publish_vault_usecase(raw_params: RawParams) -> UsecaseResult {
     let params = parse_params(raw_params).await?;
 
     let vault = apply_operations(params.vault, params.operations)?;
-    let publication = vault::commit(
-        vault,
-        &params.network,
-        params.confirm.then_some(&params.report),
-    )
-    .await?;
+
+    let publication = if params.confirm {
+        vault::commit_confirmed(vault, &params.sync).await?
+    } else {
+        vault::commit(vault, &params.sync).await?
+    };
 
     Ok(publication)
 }
 
+// support
 fn apply_operations(mut vault: Vault, operations: Vec<ValidatedOperation>) -> Result<Vault> {
     for operation in operations {
         match operation {
@@ -23,8 +22,8 @@ fn apply_operations(mut vault: Vault, operations: Vec<ValidatedOperation>) -> Re
                 secret::set(&mut vault, path, value.into_bytes())
             }
             ValidatedOperation::Delete(path) => secret::delete(&mut vault, &path),
-            ValidatedOperation::AddMember(prefix, id) => member::add(&mut vault, prefix, id),
-            ValidatedOperation::RemoveMember(prefix, id) => member::remove(&mut vault, &prefix, id),
+            ValidatedOperation::AddMember(path, id) => member::add(&mut vault, path, id),
+            ValidatedOperation::RemoveMember(path, id) => member::remove(&mut vault, &path, id),
             ValidatedOperation::SetLabel(id, text) => label::set(&mut vault, id, text)?,
             ValidatedOperation::RemoveLabel(id) => label::remove(&mut vault, &id)?,
         }

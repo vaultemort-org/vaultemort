@@ -56,8 +56,8 @@ pub(crate) fn initial(vault_id: String, root: EndpointId) -> VaultContent {
 pub fn recipients(content: &VaultContent, path: &str) -> BTreeSet<EndpointId> {
     let mut recipients = content.admins.clone();
 
-    for (prefix, ids) in &content.access {
-        if path.starts_with(prefix) {
+    for (grant_path, ids) in &content.access {
+        if path.starts_with(grant_path) {
             recipients.extend(ids.iter().copied());
         }
     }
@@ -112,7 +112,7 @@ pub(crate) fn is_secret_path(path: &str) -> bool {
     segments.split('/').all(is_valid_segment)
 }
 
-pub(crate) fn is_prefix(path: &str) -> bool {
+pub(crate) fn is_directory_path(path: &str) -> bool {
     if path == "/" {
         return true;
     }
@@ -332,15 +332,15 @@ mod unique_map {
 fn validate_entries(content: &VaultContent) -> Result<()> {
     for directory in content.access.keys() {
         ensure!(
-            is_prefix(directory),
-            "expected an absolute secret path or a directory prefix ending in /"
+            is_directory_path(directory),
+            "expected an absolute secret path or a directory path ending in /"
         );
     }
 
     for (path, value) in &content.secrets {
         ensure!(
             is_secret_path(path),
-            "expected an absolute secret path or a directory prefix ending in /"
+            "expected an absolute secret path or a directory path ending in /"
         );
         encryption::validate_ciphertext(value)?;
     }

@@ -5,12 +5,9 @@ use crate::{
 use iroh::{RelayMode, SecretKey};
 use n0_future::StreamExt;
 use std::time::Duration;
-use tempfile::tempdir;
 
 #[tokio::test]
 async fn two_endpoints_synchronize_a_vault_over_a_shared_mesh_topic() {
-    let publisher_dir = tempdir().unwrap();
-    let subscriber_dir = tempdir().unwrap();
     let topic = identity::generate_topic();
     let config = NetworkConfig {
         bind: vec!["127.0.0.1:0".parse().unwrap()],
@@ -25,17 +22,12 @@ async fn two_endpoints_synchronize_a_vault_over_a_shared_mesh_topic() {
 
     let publisher_key = SecretKey::generate();
     let subscriber_key = SecretKey::generate();
-    let publisher = mesh::open(publisher_dir.path(), publisher_key.clone(), &topic, &config)
+    let publisher = mesh::open(publisher_key.clone(), &topic, &config)
         .await
         .unwrap();
-    let mut subscriber = mesh::open(
-        subscriber_dir.path(),
-        subscriber_key.clone(),
-        &topic,
-        &config,
-    )
-    .await
-    .unwrap();
+    let mut subscriber = mesh::open(subscriber_key.clone(), &topic, &config)
+        .await
+        .unwrap();
 
     assert_eq!(mesh::address(&publisher).id, publisher_key.public());
     assert_eq!(mesh::address(&subscriber).id, subscriber_key.public());
@@ -107,10 +99,6 @@ async fn udp_probe_discovers_same_vault_peer_by_ip_and_ignores_other_vaults() {
     let probe_port = probe_socket.local_addr().unwrap().port();
     drop(probe_socket);
 
-    let seed_dir = tempdir().unwrap();
-    let client_dir = tempdir().unwrap();
-    let foreign_dir = tempdir().unwrap();
-
     let topic = identity::generate_topic();
     let other_topic = identity::generate_topic();
 
@@ -124,7 +112,7 @@ async fn udp_probe_discovers_same_vault_peer_by_ip_and_ignores_other_vaults() {
         ..Default::default()
     };
     let seed_key = SecretKey::generate();
-    let seed = mesh::open(seed_dir.path(), seed_key.clone(), &topic, &seed_config)
+    let seed = mesh::open(seed_key.clone(), &topic, &seed_config)
         .await
         .unwrap();
 
@@ -140,30 +128,16 @@ async fn udp_probe_discovers_same_vault_peer_by_ip_and_ignores_other_vaults() {
         ..Default::default()
     };
 
-    let mut client = mesh::open(
-        client_dir.path(),
-        SecretKey::generate(),
-        &topic,
-        &client_config,
-    )
-    .await
-    .unwrap();
-    mesh::load_peers(client_dir.path(), &mut client, &[])
+    let mut client = mesh::open(SecretKey::generate(), &topic, &client_config)
         .await
         .unwrap();
+    mesh::load_peers(&mut client, &[]).await;
     assert!(client.peers.contains_key(&seed_key.public()));
 
-    let mut foreign = mesh::open(
-        foreign_dir.path(),
-        SecretKey::generate(),
-        &other_topic,
-        &client_config,
-    )
-    .await
-    .unwrap();
-    mesh::load_peers(foreign_dir.path(), &mut foreign, &[])
+    let mut foreign = mesh::open(SecretKey::generate(), &other_topic, &client_config)
         .await
         .unwrap();
+    mesh::load_peers(&mut foreign, &[]).await;
     assert!(foreign.peers.is_empty());
 
     mesh::close(foreign).await.unwrap();

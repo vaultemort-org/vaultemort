@@ -1,44 +1,36 @@
 use super::*;
 
-pub struct RawParams<F> {
+pub struct RawParams {
     pub token: Option<String>,
-    pub directory: PathBuf,
-    pub network: NetworkConfig,
-    pub sync: bool,
-    pub shutdown: CancellationToken,
-    pub report: F,
+    pub storage: Storage,
+    pub sync: SyncOptions,
     pub path: String,
+    pub refresh: bool,
 }
 
-pub(super) struct Params<F> {
-    pub directory: PathBuf,
+pub(super) struct Params {
     pub member: Member,
-    pub network: NetworkConfig,
-    pub sync: bool,
-    pub shutdown: CancellationToken,
-    pub report: F,
+    pub storage: Storage,
+    pub sync: SyncOptions,
     pub path: String,
+    pub refresh: bool,
 }
 
-pub(super) async fn parse_params<F>(raw_params: RawParams<F>) -> Result<Params<F>> {
+pub(super) async fn parse_params(raw_params: RawParams) -> Result<Params> {
     if !vault_utils::is_secret_path(&raw_params.path) {
         return Err(ParamError::InvalidPath.into());
     }
 
     let member = member::get(raw_params.token.as_deref())?;
-    vault::check_topic(&raw_params.directory, &member).await?;
+    vault::check_topic(&raw_params.storage, &member).await?;
 
-    if raw_params.sync && raw_params.network.check_timeout.is_zero() {
-        return Err(ParamError::InvalidDuration.into());
-    }
+    mesh::check_sync_timeout(&raw_params.storage, &raw_params.sync, raw_params.refresh).await?;
 
     Ok(Params {
-        directory: raw_params.directory,
         member,
-        network: raw_params.network,
+        storage: raw_params.storage,
         sync: raw_params.sync,
-        shutdown: raw_params.shutdown,
-        report: raw_params.report,
         path: raw_params.path,
+        refresh: raw_params.refresh,
     })
 }

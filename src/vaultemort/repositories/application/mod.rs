@@ -1,19 +1,15 @@
 mod main;
 
 use super::secret::{Environment, changed_environment};
-use crate::Member;
+use crate::{Member, Storage};
 use anyhow::{Context, Result};
+use iroh_blobs::Hash;
 use nix::{
     errno::Errno,
     sys::signal::{Signal, killpg},
     unistd::Pid,
 };
-use std::{
-    ffi::OsString,
-    os::unix::process::ExitStatusExt,
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{ffi::OsString, os::unix::process::ExitStatusExt, time::Duration};
 use tokio::{
     process::{Child, Command},
     sync::watch,
@@ -24,7 +20,7 @@ use tokio_util::sync::CancellationToken;
 pub(crate) use main::supervise;
 
 pub(crate) struct Application {
-    pub prefix: String,
+    pub path: String,
     pub command: Vec<OsString>,
 }
 
@@ -32,15 +28,16 @@ pub(crate) struct Application {
 struct ProcessState {
     process: Option<(Child, Pid)>,
     environment: Option<Environment>,
-    revision: Option<PathBuf>,
+    revision: Option<Hash>,
 }
 
 #[cfg(test)]
-use {
-    crate::{usecases::publish_vault::Operation, utils::identity},
-    std::fs,
-    tokio::time::{sleep, timeout},
-};
+mod tests {
+    use super::*;
+    use crate::test_support::{publish, root};
+    use crate::{usecases::publish_vault::Operation, utils::identity};
+    use std::fs;
+    use tokio::time::{sleep, timeout};
 
-#[cfg(test)]
-mod test;
+    mod supervise;
+}

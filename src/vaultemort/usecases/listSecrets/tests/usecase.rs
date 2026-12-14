@@ -17,7 +17,8 @@ async fn lists_only_secrets_readable_by_the_caller() {
     .await;
 
     let admin_view = list_secrets_usecase(RawParams {
-        directory: state.directory.clone(),
+        sync: SyncOptions::default(),
+        storage: Storage::file(&state.vault_file),
         token: state.token.clone(),
     })
     .await
@@ -33,7 +34,8 @@ async fn lists_only_secrets_readable_by_the_caller() {
     assert!(!debug_output.contains("secret-other"));
 
     let member_view = list_secrets_usecase(RawParams {
-        directory: reader.state.directory.clone(),
+        sync: SyncOptions::default(),
+        storage: Storage::file(&reader.state.vault_file),
         token: reader.state.token.clone(),
     })
     .await
@@ -48,7 +50,8 @@ async fn needs_an_accepted_vault_matching_the_token_topic() {
     let state = root(dir.path());
     assert!(matches!(
         list_secrets_usecase(RawParams {
-            directory: state.directory.clone(),
+            sync: SyncOptions::default(),
+            storage: Storage::file(&state.vault_file),
             token: state.token.clone(),
         })
         .await,
@@ -59,7 +62,8 @@ async fn needs_an_accepted_vault_matching_the_token_topic() {
     let other = root(dir.path());
     assert!(matches!(
         list_secrets_usecase(RawParams {
-            directory: other.directory.clone(),
+            sync: SyncOptions::default(),
+            storage: Storage::file(&other.vault_file),
             token: other.token.clone(),
         })
         .await,

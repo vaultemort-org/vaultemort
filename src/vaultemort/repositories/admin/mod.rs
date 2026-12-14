@@ -10,7 +10,15 @@ use iroh::EndpointId;
 pub(crate) use main::{add, issue, list, remove, require_removable, require_root};
 
 #[cfg(test)]
-use {super::vault, crate::usecases::publish_vault::Operation, anyhow::Result, tempfile::tempdir};
+mod tests {
+    use super::*;
+    use crate::repositories::vault;
+    use crate::test_support::{publish, root};
+    use crate::{Storage, usecases::publish_vault::Operation};
+    use anyhow::Result;
+    use tempfile::tempdir;
 
-#[cfg(test)]
-mod test;
+    mod add;
+    mod issue;
+    mod require_root;
+}

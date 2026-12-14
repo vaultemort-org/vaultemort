@@ -2,33 +2,30 @@ mod main;
 
 use super::mesh;
 use crate::{
-    Member, NetworkConfig, SignedVault, VaultContent,
+    Member, MeshTopic, SignedVault, Storage, SyncOptions, VaultContent,
     utils::{
-        error::Rejection,
+        error::{Rejection, StorageError},
         identity,
-        storage::{self, Replica, SnapshotOrigin},
+        storage::{self, Snapshot},
         vault as vault_utils,
     },
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use iroh::EndpointId;
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
-
-use tokio_util::sync::CancellationToken;
+use iroh_blobs::Hash;
+use serde::Deserialize;
+use std::{collections::BTreeMap, sync::Arc};
 
 pub(super) use main::supersedes;
 pub(crate) use main::{
-    accept_publication, check_topic, commit, id, open, open_or_create, read_changed, require_admin,
-    require_version, status, version,
+    accept_publication, check_topic, commit, commit_confirmed, id, open, open_for_update,
+    open_or_create, open_synced, read_accepted, read_changed, require_admin, require_version,
+    status, version,
 };
 
 pub(crate) struct Vault {
-    directory: PathBuf,
-    pub(super) revision: Option<PathBuf>,
+    storage: Storage,
+    pub(super) snapshot: Snapshot,
     previous: Option<SignedVault>,
     pub(super) member: Member,
     pub(super) content: VaultContent,
@@ -37,12 +34,17 @@ pub(crate) struct Vault {
 }
 
 pub(crate) struct SignedDraft {
-    directory: PathBuf,
+    storage: Storage,
     member: Member,
-    base: Option<PathBuf>,
+    base: Snapshot,
     bytes: Vec<u8>,
     admins_version: u64,
     version: u64,
+}
+
+pub(crate) struct AcceptedVault {
+    pub vault: SignedVault,
+    pub bytes: Vec<u8>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -52,7 +54,7 @@ pub struct VaultVersion {
 }
 
 pub struct Publication {
-    pub hash: iroh_blobs::Hash,
+    pub hash: Hash,
     pub vault_id: String,
     pub admins_version: u64,
     pub version: u64,
@@ -95,12 +97,17 @@ pub enum PublishError {
 }
 
 #[cfg(test)]
-use {
-    super::{admin, member, secret},
-    crate::usecases::{publish_vault::Operation, remove_admin},
-    main::{publish, sign},
-    std::fs,
-};
+mod tests {
+    use super::*;
+    use crate::repositories::{admin, member, secret};
+    use crate::test_support::{enroll, new_signer, publish as publish_ops, read, root};
+    use crate::usecases::{publish_vault::Operation, remove_admin};
+    use crate::utils::encryption;
+    use main::{publish, sign};
+    use std::collections::BTreeSet;
+    use std::fs;
 
-#[cfg(test)]
-mod test;
+    mod accept_publication;
+    mod publish;
+    mod sign;
+}

@@ -1,76 +1,114 @@
-use super::sync::{check_selected, publish_newer_local_vault};
 use super::*;
-use std::collections::HashSet;
+
+pub(crate) async fn check_sync_timeout(
+    storage: &Storage,
+    options: &SyncOptions,
+    requested: bool,
+) -> Result<()> {
+    let needs_sync = requested || is_empty_memory(storage).await?;
+    if needs_sync && options.network.check_timeout.is_zero() {
+        return Err(Rejection::InvalidDuration.into());
+    }
+
+    Ok(())
+}
+
+pub(crate) async fn sync_if_empty(
+    storage: &Storage,
+    member: &Member,
+    options: &SyncOptions,
+) -> Result<()> {
+    check_sync_timeout(storage, options, false).await?;
+
+    if is_empty_memory(storage).await? {
+        refresh(storage, member, options).await?;
+    }
+
+    Ok(())
+}
+
+pub(crate) async fn refresh(
+    storage: &Storage,
+    member: &Member,
+    options: &SyncOptions,
+) -> Result<()> {
+    let agent = open_agent(storage, member, Schedule::Once, options.network.clone()).await?;
+    sync_once(storage, &agent, &options.shutdown, options.report.as_ref()).await?;
+
+    ensure!(!options.shutdown.is_cancelled(), SyncError::Cancelled);
+    Ok(())
+}
 
 pub(crate) async fn open_agent(
-    directory: &Path,
+    storage: &Storage,
     member: &Member,
     schedule: Schedule,
     network: NetworkConfig,
 ) -> Result<Arc<Agent>> {
-    let member = member.clone();
+    let Some(claim) = storage::claim(storage, Role::Agent).await? else {
+        return Err(Rejection::AgentRunning.into());
+    };
 
-    storage::with_lock(directory, move |replica| {
-        ensure!(
-            storage::matches_topic(replica, &member.topic)?,
-            Rejection::WrongVault
-        );
+    let accepted = read_accepted(storage, member).await?;
+    let needs_initial_sync = matches!(storage, Storage::Memory(_)) && accepted.is_none();
 
-        let lease = storage::try_lease(replica, "agent.lock")?.ok_or(Rejection::AgentRunning)?;
+    let agent = Agent {
+        needs_initial_sync,
+        member: member.clone(),
+        network,
+        schedule,
+        _claim: claim,
+    };
 
-        storage::accepted(replica, &member)?;
-        storage::bind(replica, &member.topic)?;
-
-        Ok(Arc::new(Agent {
-            member,
-            network,
-            schedule,
-            directory: storage::private_path(replica).to_owned(),
-            _lease: lease,
-        }))
-    })
-    .await
+    let agent = Arc::new(agent);
+    Ok(agent)
 }
 
 pub(crate) async fn sync_once(
-    directory: &Path,
+    storage: &Storage,
     agent: &Arc<Agent>,
     shutdown: &CancellationToken,
     report: Reporter<'_>,
 ) -> Result<()> {
     let (verified, _) = watch::channel(false);
     network_session(
-        directory.to_owned(),
+        storage.to_owned(),
         agent.clone(),
         shutdown.clone(),
         verified,
         report,
     )
     .await?;
+
     if matches!(agent.schedule, Schedule::Confirm(_)) && shutdown.is_cancelled() {
         bail!("publication confirmation cancelled");
     }
+
     Ok(())
 }
 
 pub(crate) async fn synchronize(
-    directory: &Path,
+    storage: &Storage,
     agent: &Arc<Agent>,
     shutdown: &CancellationToken,
     verified: watch::Sender<bool>,
     report: Reporter<'_>,
-) {
+) -> Result<()> {
     let mut backoff = Duration::from_secs(1);
 
     while !shutdown.is_cancelled() {
         let result = network_session(
-            directory.to_owned(),
+            storage.to_owned(),
             agent.clone(),
             shutdown.clone(),
             verified.clone(),
             report,
         )
         .await;
+
+        if result.is_err() && agent.needs_initial_sync && !*verified.borrow() {
+            return result;
+        }
 
         if let Err(error) = &result {
             report(AgentEvent::Retry(format!("{error:#}")));
@@ -88,15 +126,24 @@ pub(crate) async fn synchronize(
         }
 
         tokio::select! {
-            _ = shutdown.cancelled() => return,
+            _ = shutdown.cancelled() => return Ok(()),
             _ = time::sleep(delay) => (),
         }
     }
+
+    Ok(())
 }
 
 // support
+async fn is_empty_memory(storage: &Storage) -> Result<bool> {
+    let in_memory = matches!(storage, Storage::Memory(_));
+
+    let empty = in_memory && !storage::has_state(storage).await?;
+    Ok(empty)
+}
+
 async fn network_session(
-    directory: PathBuf,
+    storage: Storage,
     agent: Arc<Agent>,
     shutdown: CancellationToken,
     verified: watch::Sender<bool>,
@@ -111,7 +158,7 @@ async fn network_session(
             .enable_all()
             .build()?;
         runtime.block_on(connect_sync_and_disconnect(
-            &directory,
+            &storage,
             &agent,
             &shutdown,
             &verified,
@@ -129,26 +176,17 @@ async fn network_session(
 }
 
 async fn connect_sync_and_disconnect(
-    directory: &Path,
+    storage: &Storage,
     agent: &Agent,
     shutdown: &CancellationToken,
     verified: &watch::Sender<bool>,
     report: Reporter<'_>,
 ) -> Result<()> {
-    let lease = storage::with_lock(directory, |replica| {
-        storage::try_lease(replica, "mesh.lock")
-    })
-    .await?;
-    let _session = lease.context("another mesh session is broadcasting")?;
-
     if shutdown.is_cancelled() {
         return Ok(());
     }
 
-    // Opening the persistent blob store is not cancellation-safe. Finish opening
-    // so shutdown can close the router before another session reuses the store.
     let mut mesh = net::open(
-        &agent.directory,
         agent.member.secret_key.clone(),
         &agent.member.topic,
         &agent.network,
@@ -169,12 +207,13 @@ async fn connect_sync_and_disconnect(
     let result = tokio::select! {
         _ = shutdown.cancelled() => Ok(()),
         _ = time::sleep(check_timeout), if !live => {
-            Err(anyhow!("no verified peer synchronization before the check deadline"))
+            Err(sync_timeout(agent))
         }
-        result = watch_document(directory, agent, &mut mesh, verified, report) => result,
+        result = watch_document(storage, agent, &mut mesh, verified, report) => result,
     };
 
-    if result.is_ok() && !live {
+    // A receiving peer stays online briefly so the publisher can fetch its confirmation.
+    if result.is_ok() && matches!(agent.schedule, Schedule::Once | Schedule::Interval(_)) {
         let confirmation_window = check_timeout.min(Duration::from_secs(1));
         tokio::select! {
             _ = time::sleep(confirmation_window) => (),
@@ -186,19 +225,33 @@ async fn connect_sync_and_disconnect(
     result
 }
 
-async fn watch_document(
-    directory: &Path,
+fn sync_timeout(agent: &Agent) -> anyhow::Error {
+    let error = anyhow!("no verified peer synchronization before the check deadline");
+
+    if agent.needs_initial_sync {
+        return error.context(SyncError::MissingPeer);
+    }
+
+    error
+}
+
+pub(super) async fn watch_document(
+    storage: &Storage,
     agent: &Agent,
     mesh: &mut Mesh,
     verified: &watch::Sender<bool>,
     report: Reporter<'_>,
 ) -> Result<()> {
+    let startup = time::sleep(agent.network.check_timeout);
+    tokio::pin!(startup);
+    let live_memory = agent.needs_initial_sync && matches!(agent.schedule, Schedule::Live);
+
     let mut events = mesh.doc.subscribe().await?;
     let bootstrap = net::bootstrap_peers(&agent.network, agent.member.root, &agent.member.peers);
-    let mut peers = net::load_peers(directory, mesh, &bootstrap).await?;
+    let mut peers = net::load_peers(mesh, &bootstrap).await;
 
     let connected_by_announcement = matches!(agent.schedule, Schedule::Confirm(_))
-        && publish_newer_local_vault(directory, &agent.member, mesh).await?;
+        && publish_newer_local_vault(storage, &agent.member, mesh).await?;
 
     if !connected_by_announcement {
         net::connect(mesh).await?;
@@ -218,6 +271,9 @@ async fn watch_document(
 
     loop {
         tokio::select! {
+            _ = &mut startup, if live_memory && !*verified.borrow() => {
+                return Err(sync_timeout(agent));
+            }
             Some(result) = peer_confirmations.join_next() => {
                 let (peer, hash, confirmation) = result?;
                 pending.remove(&(peer, hash));
@@ -235,22 +291,25 @@ async fn watch_document(
                         if let Schedule::Confirm(hash) = agent.schedule {
                             request_confirmation(mesh, sync.peer, hash, &mut pending, &mut peer_confirmations);
                         }
+
                         if let Err(error) = sync.result {
-                            if matches!(agent.schedule, Schedule::Once) {
-                                failed_peers.insert(sync.peer);
-                            }
                             let message = format!("unable to synchronize with {}: {error}", sync.peer);
                             report(AgentEvent::Retry(message));
-                            continue;
-                        }
+                            if !matches!(agent.schedule, Schedule::Once) {
+                                continue;
+                            }
 
-                        report(AgentEvent::Synced(sync.peer));
-                        inspected_peer_selection = true;
-                        net::remember_peer(&mut peers, directory, mesh, sync.peer).await?;
-                        let published =
-                            publish_newer_local_vault(directory, &agent.member, mesh).await?;
-                        synced_with_peer = !published;
-                        last_verified_hash = None;
+                            // Try confirmation in this iteration, even for deadlines shorter than a tick.
+                            failed_peers.insert(sync.peer);
+                        } else {
+                            report(AgentEvent::Synced(sync.peer));
+                            inspected_peer_selection = true;
+                            net::remember_peer(mesh, sync.peer).await;
+                            let published =
+                                publish_newer_local_vault(storage, &agent.member, mesh).await?;
+                            synced_with_peer = !published;
+                            last_verified_hash = None;
+                        }
                     }
                     LiveEvent::ContentReady { .. }
                     | LiveEvent::InsertRemote { .. }
@@ -264,66 +323,65 @@ async fn watch_document(
                 continue;
             }
             _ = tick.tick() => {
-                let reconnected = net::reconnect_if_due(&mut peers, directory, mesh).await?;
-                if reconnected {
-                    // New commands may broadcast offline; replayed edits reconcile with known peers first.
-                    let is_isolated = mesh.peers.is_empty() && !agent.network.mdns;
-                    let may_broadcast = inspected_peer_selection
-                        || is_isolated
-                        || storage::with_lock(directory, storage::delivery_requested).await?;
+                net::reconnect_if_due(&mut peers, mesh).await?;
 
-                    if may_broadcast {
-                        let published =
-                            publish_newer_local_vault(directory, &agent.member, mesh).await?;
-                        if published {
-                            synced_with_peer = false;
-                        }
-                    }
+                let isolated = mesh.peers.is_empty() && !agent.network.mdns;
+                if (inspected_peer_selection || isolated)
+                    && publish_local_change(storage, &agent.member, mesh).await?
+                {
+                    synced_with_peer = false;
                 }
             }
         }
 
         let report_retry = |message| report(AgentEvent::Retry(message));
-        let accepted_hash =
-            check_selected(&mut tracker, directory, &agent.member, mesh, report_retry).await?;
+        let mut accepted_hash =
+            check_selected(&mut tracker, storage, &agent.member, mesh, report_retry).await?;
+
+        let needs_peer = matches!(agent.schedule, Schedule::Once) && !synced_with_peer;
+        if needs_peer
+            && accepted_hash.is_none()
+            && (!failed_peers.is_empty() || peer_confirmation.is_some())
+        {
+            accepted_hash = local_hash_for_confirmation(storage, &agent.member, mesh).await?;
+        }
+
+        let confirmed_peer = peer_confirmation
+            .filter(|(_, hash)| Some(*hash) == accepted_hash)
+            .map(|(peer, _)| peer);
+
+        // A publisher may disconnect as soon as we advertise this hash. Finish
+        // our own one-shot verification first, including any fallback request.
+        if needs_peer && let Some(hash) = accepted_hash {
+            let Some(peer) = confirmed_peer else {
+                for peer in failed_peers.drain() {
+                    request_confirmation(mesh, peer, hash, &mut pending, &mut peer_confirmations);
+                }
+                continue;
+            };
+
+            report(AgentEvent::Synced(peer));
+            net::remember_peer(mesh, peer).await;
+            synced_with_peer = true;
+        }
 
         if *mesh.accepted.borrow() != accepted_hash {
             mesh.accepted.send_replace(accepted_hash);
         }
+
         let Some(hash) = accepted_hash else {
             last_verified_hash = None;
             continue;
         };
-
-        let confirmed_peer = peer_confirmation
-            .filter(|(_, confirmed_hash)| *confirmed_hash == hash)
-            .map(|(peer, _)| peer);
 
         let ready = match agent.schedule {
             Schedule::Confirm(expected) => {
                 ensure!(hash == expected, crate::PublishError::StaleDraft);
                 confirmed_peer.is_some()
             }
-            Schedule::Once if !synced_with_peer => {
-                let Some(peer) = confirmed_peer else {
-                    for peer in failed_peers.drain() {
-                        request_confirmation(
-                            mesh,
-                            peer,
-                            hash,
-                            &mut pending,
-                            &mut peer_confirmations,
-                        );
-                    }
-                    continue;
-                };
-
-                report(AgentEvent::Synced(peer));
-                net::remember_peer(&mut peers, directory, mesh, peer).await?;
-                true
-            }
             _ => synced_with_peer,
         };
+
         if !ready {
             continue;
         }
@@ -341,6 +399,32 @@ async fn watch_document(
             return Ok(());
         }
     }
+}
+
+async fn publish_local_change(storage: &Storage, member: &Member, mesh: &Mesh) -> Result<bool> {
+    let revision = storage::revision(storage).await?;
+    if revision.is_none() || revision == *mesh.accepted.borrow() {
+        return Ok(false);
+    }
+
+    let published = publish_newer_local_vault(storage, member, mesh).await?;
+    Ok(published)
+}
+
+// A confirmation-only peer can attest to the local vault only when no document is selected.
+async fn local_hash_for_confirmation(
+    storage: &Storage,
+    member: &Member,
+    mesh: &Mesh,
+) -> Result<Option<Hash>> {
+    if net::selected_hash(mesh).await?.is_some() {
+        return Ok(None);
+    }
+
+    let accepted = read_accepted(storage, member).await?;
+
+    let hash = accepted.map(|local| Hash::new(local.bytes));
+    Ok(hash)
 }
 
 fn request_confirmation(

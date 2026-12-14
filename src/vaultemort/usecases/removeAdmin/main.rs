@@ -5,7 +5,7 @@ pub async fn remove_admin_usecase(raw_params: RawParams) -> UsecaseResult {
 
     let mut vault = params.vault;
     admin::remove(&mut vault, params.id)?;
-    let publication = vault::commit(vault, &params.network, None).await?;
 
+    let publication = vault::commit(vault, &params.sync).await?;
     Ok(publication)
 }

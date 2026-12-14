@@ -1,57 +1,92 @@
 use super::*;
 
-pub(crate) async fn check_topic(directory: &Path, member: &Member) -> Result<()> {
-    if !directory.join(".vaultemort").exists() {
+pub(crate) async fn check_topic(storage: &Storage, member: &Member) -> Result<()> {
+    if !storage::has_state(storage).await? {
         return Ok(());
     }
 
-    let topic = member.topic.clone();
-    storage::with_lock(directory, move |replica| {
-        ensure!(
-            storage::matches_topic(replica, &topic)?,
-            Rejection::WrongVault
-        );
-        Ok(())
-    })
-    .await
+    let snapshot = storage::read(storage).await?;
+
+    ensure!(
+        matches_topic(&snapshot, &member.topic)?,
+        Rejection::WrongVault
+    );
+    Ok(())
 }
 
-pub(crate) async fn open(directory: &Path, member: Member) -> Result<Vault> {
-    let directory = directory.to_owned();
+pub(crate) async fn open_synced(
+    storage: &Storage,
+    member: Member,
+    sync: &SyncOptions,
+) -> Result<Vault> {
+    mesh::sync_if_empty(storage, &member, sync).await?;
 
-    storage::with_lock(&directory.clone(), move |replica| {
-        load_vault(replica, directory, member, false)
-    })
-    .await
+    let vault = open(storage, member).await?;
+    Ok(vault)
 }
 
-pub(crate) async fn open_or_create(directory: &Path, member: Member) -> Result<Vault> {
-    let directory = directory.to_owned();
+pub(crate) async fn open_for_update(
+    storage: &Storage,
+    member: Member,
+    sync: &SyncOptions,
+) -> Result<Vault> {
+    if storage::requires_confirmation(storage) && sync.network.check_timeout.is_zero() {
+        return Err(Rejection::InvalidDuration.into());
+    }
 
-    storage::with_lock(&directory.clone(), move |replica| {
-        load_vault(replica, directory, member, true)
-    })
-    .await
+    let vault = open_synced(storage, member, sync).await?;
+    require_admin(&vault)?;
+
+    Ok(vault)
+}
+
+pub(crate) async fn open(storage: &Storage, member: Member) -> Result<Vault> {
+    let snapshot = storage::read(storage).await?;
+
+    let vault = load_vault(snapshot, storage.clone(), member, false)?;
+    Ok(vault)
+}
+
+pub(crate) async fn open_or_create(storage: &Storage, member: Member) -> Result<Vault> {
+    let snapshot = storage::read(storage).await?;
+
+    let vault = load_vault(snapshot, storage.clone(), member, true)?;
+    Ok(vault)
 }
 
 pub(crate) async fn read_changed(
-    directory: &Path,
+    storage: &Storage,
     member: &Member,
-    previous: Option<PathBuf>,
+    previous: Option<Hash>,
 ) -> Result<Option<Vault>> {
-    let directory = directory.to_owned();
-    let member = member.clone();
+    let snapshot = storage::read(storage).await?;
 
-    storage::with_lock(&directory.clone(), move |replica| {
-        let current = storage::active_revision(replica)?;
-        let nothing_new = current.is_none() || current == previous;
-        if nothing_new {
-            return Ok(None);
-        }
+    let nothing_new = snapshot.revision.is_none() || snapshot.revision == previous;
+    if nothing_new {
+        return Ok(None);
+    }
 
-        load_vault(replica, directory, member, false).map(Some)
-    })
-    .await
+    let vault = load_vault(snapshot, storage.clone(), member.clone(), false)?;
+    Ok(Some(vault))
+}
+
+pub(crate) async fn read_accepted(
+    storage: &Storage,
+    member: &Member,
+) -> Result<Option<AcceptedVault>> {
+    let snapshot = storage::read(storage).await?;
+
+    ensure!(
+        matches_topic(&snapshot, &member.topic)?,
+        Rejection::WrongVault
+    );
+
+    let vault = verify_accepted(&snapshot, member)?;
+
+    let accepted = vault
+        .zip(snapshot.bytes)
+        .map(|(vault, bytes)| AcceptedVault { vault, bytes });
+    Ok(accepted)
 }
 
 pub(crate) fn is_admin(vault: &Vault) -> bool {
@@ -100,27 +135,34 @@ pub(crate) fn status(vault: &Vault) -> VaultStatus {
     }
 }
 
-pub(crate) async fn commit(
-    vault: Vault,
-    network: &NetworkConfig,
-    confirmation: Option<mesh::Reporter<'_>>,
-) -> Result<Publication> {
+// In-memory replicas have no local copy to fall back on, so a peer must confirm.
+pub(crate) async fn commit(vault: Vault, sync: &SyncOptions) -> Result<Publication> {
+    let confirm = storage::requires_confirmation(&vault.storage);
     let draft = sign(vault).await?;
 
-    publish(draft, network, confirmation).await
+    let publication = publish(draft, sync, confirm).await?;
+    Ok(publication)
+}
+
+pub(crate) async fn commit_confirmed(vault: Vault, sync: &SyncOptions) -> Result<Publication> {
+    let draft = sign(vault).await?;
+
+    let publication = publish(draft, sync, true).await?;
+    Ok(publication)
 }
 
 pub(crate) async fn sign(vault: Vault) -> Result<SignedDraft> {
-    tokio::task::spawn_blocking(move || seal(vault)).await?
+    let draft = tokio::task::spawn_blocking(move || seal(vault)).await??;
+    Ok(draft)
 }
 
 pub(crate) async fn publish(
     draft: SignedDraft,
-    network: &NetworkConfig,
-    confirmation: Option<mesh::Reporter<'_>>,
+    sync: &SyncOptions,
+    confirm: bool,
 ) -> Result<Publication> {
     let SignedDraft {
-        directory,
+        storage,
         member,
         base,
         bytes,
@@ -128,114 +170,80 @@ pub(crate) async fn publish(
         version,
     } = draft;
 
-    let hash = iroh_blobs::Hash::new(&bytes);
-
-    let session = if let Some(report) = confirmation {
+    let hash = Hash::new(&bytes);
+    let agent = if confirm {
         let schedule = mesh::Schedule::Confirm(hash);
-        let agent = mesh::open_agent(&directory, &member, schedule, network.clone()).await?;
-        Some((agent, report))
+        let agent = mesh::open_agent(&storage, &member, schedule, sync.network.clone()).await?;
+        Some(agent)
     } else {
         None
     };
 
-    let reader = member.clone();
-    let receipt = storage::with_lock(&directory, move |replica| {
-        ensure!(
-            storage::active_revision(replica)? == base,
-            PublishError::StaleDraft
-        );
-        ensure!(
-            storage::matches_topic(replica, &reader.topic)?,
-            PublishError::StaleDraft
-        );
+    ensure!(!sync.shutdown.is_cancelled(), mesh::SyncError::Cancelled);
 
-        storage::accepted(replica, &reader)?;
-        storage::bind(replica, &reader.topic)?;
-        let revision = storage::activate(replica, &bytes, SnapshotOrigin::Local)?;
+    storage::write(&storage, &base, bytes)
+        .await
+        .map_err(stale_draft)?;
 
-        let receipt = storage::broadcast_receipt(replica, revision).and_then(|receipt| {
-            storage::request_delivery(&receipt)?;
-            Ok(receipt)
-        });
-        receipt.map_err(|source| PublishError::Broadcast { version, source }.into())
-    })
-    .await?;
-
-    if let Some((agent, report)) = session {
-        wait_for_confirmation(&directory, &agent, report, version).await?;
+    if let Some(agent) = agent {
+        wait_for_confirmation(&storage, &agent, sync, version).await?;
     } else {
-        mesh::broadcast(&directory, network, &member, receipt)
+        mesh::broadcast(&storage, &sync.network, &member)
             .await
             .map_err(|source| PublishError::Broadcast { version, source })?;
     }
+
+    let vault_id = identity::vault_id(&member);
 
     Ok(Publication {
         hash,
         admins_version,
         version,
-        vault_id: identity::vault_id(&member),
+        vault_id,
     })
 }
 
-async fn wait_for_confirmation(
-    directory: &Path,
-    agent: &Arc<mesh::Agent>,
-    report: mesh::Reporter<'_>,
-    version: u64,
-) -> Result<()> {
-    let shutdown = CancellationToken::new();
-
-    mesh::sync_once(directory, agent, &shutdown, report)
-        .await
-        .map_err(|source| match source.downcast_ref() {
-            Some(PublishError::StaleDraft) => source,
-            _ => PublishError::Unconfirmed { version, source }.into(),
-        })
-}
-
 pub(crate) async fn accept_publication(
-    directory: &Path,
+    storage: &Storage,
     member: &Member,
     bytes: &[u8],
     report: impl Fn(String),
 ) -> Result<bool> {
-    let member = member.clone();
-    let bytes = bytes.to_vec();
+    let snapshot = storage::read(storage).await?;
 
-    let rejection = storage::with_lock(directory, move |replica| {
-        if !storage::matches_topic(replica, &member.topic)? {
-            return Ok(Some("publication belongs to another vault"));
-        }
-
-        let Ok(candidate) = vault_utils::verify(&bytes, &identity::vault_id(&member), member.root)
-        else {
-            return Ok(Some("invalid signed publication for this replica"));
-        };
-
-        if let Some(accepted) = storage::accepted(replica, &member)? {
-            if accepted.bytes == bytes {
-                return Ok(None);
-            }
-
-            if !supersedes(&member, &candidate.content, &accepted.vault.content) {
-                return Ok(Some(
-                    "the selected publication is older or conflicts with the accepted version",
-                ));
-            }
-        }
-
-        storage::bind(replica, &member.topic)?;
-        storage::activate(replica, &bytes, SnapshotOrigin::Peer)?;
-        Ok(None)
-    })
-    .await?;
-
-    if let Some(reason) = rejection {
-        report(reason.to_owned());
+    if !matches_topic(&snapshot, &member.topic)? {
+        report("publication belongs to another vault".to_owned());
         return Ok(false);
     }
 
-    Ok(true)
+    let Ok(candidate) = vault_utils::verify(bytes, &identity::vault_id(member), member.root) else {
+        report("invalid signed publication for this replica".to_owned());
+        return Ok(false);
+    };
+
+    if snapshot.bytes.as_deref() == Some(bytes) {
+        return Ok(true);
+    }
+
+    // Adopt the selected JSON encoding only when the entire signed vault matches.
+    if let Some(accepted) = verify_accepted(&snapshot, member)?
+        && candidate != accepted
+        && !supersedes(member, &candidate.content, &accepted.content)
+    {
+        report(
+            "the selected publication is older or conflicts with the accepted version".to_owned(),
+        );
+        return Ok(false);
+    }
+
+    match storage::write(storage, &snapshot, bytes.to_vec()).await {
+        Ok(()) => Ok(true),
+        Err(error) if is_stale(&error) => {
+            report("the local vault changed while accepting a publication".to_owned());
+            Ok(false)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 pub(crate) fn supersedes(
@@ -256,35 +264,91 @@ pub(crate) fn supersedes(
 }
 
 // support
+async fn wait_for_confirmation(
+    storage: &Storage,
+    agent: &Arc<mesh::Agent>,
+    sync: &SyncOptions,
+    version: u64,
+) -> Result<()> {
+    mesh::sync_once(storage, agent, &sync.shutdown, sync.report.as_ref())
+        .await
+        .map_err(|source| match source.downcast_ref() {
+            Some(PublishError::StaleDraft) => source,
+            _ => PublishError::Unconfirmed { version, source }.into(),
+        })
+}
+
 fn load_vault(
-    replica: &Replica,
-    directory: PathBuf,
+    snapshot: Snapshot,
+    storage: Storage,
     member: Member,
     create_if_missing: bool,
 ) -> Result<Vault> {
     ensure!(
-        storage::matches_topic(replica, &member.topic)?,
+        matches_topic(&snapshot, &member.topic)?,
         Rejection::WrongVault
     );
 
-    let previous = storage::accepted(replica, &member)?.map(|snapshot| snapshot.vault);
+    let previous = verify_accepted(&snapshot, &member)?;
 
     let content = match &previous {
         Some(vault) => vault.content.clone(),
         None if !create_if_missing => return Err(Rejection::MissingVault.into()),
+        None if matches!(storage, Storage::Memory(_)) => {
+            return Err(mesh::SyncError::MissingPeer.into());
+        }
         None if !identity::is_root(&member) => return Err(Rejection::Unauthorized.into()),
         None => vault_utils::initial(identity::vault_id(&member), member.root),
     };
 
+    let staged_secrets = BTreeMap::new();
+
     Ok(Vault {
-        directory,
+        storage,
         member,
         content,
         previous,
-        revision: storage::active_revision(replica)?,
-        staged_secrets: BTreeMap::new(),
+        snapshot,
+        staged_secrets,
         staged_labels: None,
     })
+}
+
+fn matches_topic(snapshot: &Snapshot, topic: &MeshTopic) -> Result<bool> {
+    #[derive(Deserialize)]
+    struct Header {
+        vault_id: String,
+    }
+
+    let Some(bytes) = &snapshot.bytes else {
+        return Ok(true);
+    };
+
+    let header: Header = serde_json::from_slice(bytes)?;
+    let matches = header.vault_id == identity::topic_vault_id(topic);
+    Ok(matches)
+}
+
+fn verify_accepted(snapshot: &Snapshot, member: &Member) -> Result<Option<SignedVault>> {
+    let Some(bytes) = &snapshot.bytes else {
+        return Ok(None);
+    };
+
+    let vault = vault_utils::verify(bytes, &identity::vault_id(member), member.root)
+        .context("invalid accepted vault")?;
+    Ok(Some(vault))
+}
+
+fn stale_draft(error: anyhow::Error) -> anyhow::Error {
+    if is_stale(&error) {
+        return PublishError::StaleDraft.into();
+    }
+
+    error
+}
+
+fn is_stale(error: &anyhow::Error) -> bool {
+    matches!(error.downcast_ref(), Some(StorageError::Stale))
 }
 
 fn seal(mut vault: Vault) -> Result<SignedDraft> {
@@ -337,9 +401,9 @@ fn seal(mut vault: Vault) -> Result<SignedDraft> {
     )?;
 
     Ok(SignedDraft {
-        directory: vault.directory,
+        storage: vault.storage,
         member: vault.member,
-        base: vault.revision,
+        base: vault.snapshot,
         bytes,
         admins_version: signed.content.admins_version,
         version: signed.content.version,

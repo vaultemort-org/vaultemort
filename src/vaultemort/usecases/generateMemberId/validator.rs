@@ -2,58 +2,45 @@ use super::*;
 
 pub struct RawParams {
     pub token: Option<String>,
-    pub directory: PathBuf,
-    pub network: NetworkConfig,
+    pub storage: Storage,
+    pub sync: SyncOptions,
     pub add_to: Option<String>,
 }
 
 pub(super) struct Params {
     pub requester: Member,
-    pub peers: Vec<EndpointId>,
+    pub sync: SyncOptions,
     pub registration: Option<Registration>,
 }
 
 pub(super) struct Registration {
     pub vault: Vault,
-    pub network: NetworkConfig,
-    pub prefix: String,
+    pub path: String,
 }
 
 pub(super) async fn parse_params(raw_params: RawParams) -> Result<Params> {
-    let token = raw_params.token.as_deref();
-    let peers: Vec<EndpointId> = raw_params
-        .network
-        .peers
-        .iter()
-        .map(|addr| addr.id)
-        .collect();
+    let requester = member::get(raw_params.token.as_deref())?;
 
-    let Some(prefix) = raw_params.add_to else {
+    let Some(path) = raw_params.add_to else {
         return Ok(Params {
-            requester: member::get(token)?,
-            peers,
+            requester,
+            sync: raw_params.sync,
             registration: None,
         });
     };
 
-    if !vault_utils::is_prefix(&prefix) {
+    if !vault_utils::is_directory_path(&path) {
         return Err(ParamError::InvalidPath.into());
     }
 
-    let admin = member::get(token)?;
-    let requester = admin.clone();
-    let vault = vault::open(&raw_params.directory, admin).await?;
-    vault::require_admin(&vault)?;
+    let vault =
+        vault::open_for_update(&raw_params.storage, requester.clone(), &raw_params.sync).await?;
 
-    let registration = Registration {
-        vault,
-        network: raw_params.network,
-        prefix,
-    };
+    let registration = Registration { vault, path };
 
     Ok(Params {
         requester,
-        peers,
+        sync: raw_params.sync,
         registration: Some(registration),
     })
 }

@@ -6,57 +6,52 @@ pub enum SyncMode {
     Interval,
 }
 
-pub struct RawParams<F> {
+pub struct RawParams {
     pub token: Option<String>,
-    pub directory: PathBuf,
-    pub network: NetworkConfig,
-    pub shutdown: CancellationToken,
-    pub report: F,
-    pub sync: SyncMode,
+    pub storage: Storage,
+    pub sync: SyncOptions,
+    pub mode: SyncMode,
     pub interval: Option<Duration>,
-    pub prefix: Option<String>,
+    pub path: Option<String>,
     pub command: Vec<OsString>,
 }
 
-pub(super) struct Params<F> {
-    pub directory: PathBuf,
-    pub network: NetworkConfig,
+pub(super) struct Params {
+    pub storage: Storage,
+    pub sync: SyncOptions,
     pub schedule: Schedule,
-    pub shutdown: CancellationToken,
-    pub report: F,
     pub member: Member,
     pub application: Option<Application>,
 }
 
-pub(super) async fn parse_params<F>(raw_params: RawParams<F>) -> Result<Params<F>> {
+pub(super) async fn parse_params(raw_params: RawParams) -> Result<Params> {
     let member = member::get(raw_params.token.as_deref())?;
-    vault::check_topic(&raw_params.directory, &member).await?;
+    vault::check_topic(&raw_params.storage, &member).await?;
 
-    let application = parse_application(raw_params.prefix, raw_params.command)?;
+    let application = parse_application(raw_params.path, raw_params.command)?;
 
-    if raw_params.network.check_timeout.is_zero() {
+    if raw_params.sync.network.check_timeout.is_zero() {
         return Err(ParamError::InvalidDuration.into());
     }
 
-    let schedule = parse_schedule(raw_params.sync, raw_params.interval)?;
+    let schedule = parse_schedule(raw_params.mode, raw_params.interval)?;
 
     Ok(Params {
-        directory: raw_params.directory,
-        network: raw_params.network,
+        storage: raw_params.storage,
         schedule,
-        shutdown: raw_params.shutdown,
-        report: raw_params.report,
+        sync: raw_params.sync,
         member,
         application,
     })
 }
 
 // support
-fn parse_schedule(sync: SyncMode, interval: Option<Duration>) -> Result<Schedule, ParamError> {
-    if let SyncMode::Live = sync {
+fn parse_schedule(mode: SyncMode, interval: Option<Duration>) -> Result<Schedule, ParamError> {
+    if let SyncMode::Live = mode {
         if interval.is_some() {
             return Err(ParamError::UnexpectedInterval);
         }
+
         return Ok(Schedule::Live);
     }
 
@@ -68,15 +63,15 @@ fn parse_schedule(sync: SyncMode, interval: Option<Duration>) -> Result<Schedule
 }
 
 fn parse_application(
-    prefix: Option<String>,
+    path: Option<String>,
     command: Vec<OsString>,
 ) -> Result<Option<Application>, ParamError> {
-    let runs_without_application = prefix.is_none() && command.is_empty();
+    let runs_without_application = path.is_none() && command.is_empty();
     if runs_without_application {
         return Ok(None);
     }
 
-    let Some(prefix) = prefix else {
+    let Some(path) = path else {
         return Err(ParamError::InvalidCommand);
     };
 
@@ -85,9 +80,9 @@ fn parse_application(
         return Err(ParamError::InvalidCommand);
     }
 
-    if !vault_utils::is_prefix(&prefix) {
+    if !vault_utils::is_directory_path(&path) {
         return Err(ParamError::InvalidPath);
     }
 
-    Ok(Some(Application { prefix, command }))
+    Ok(Some(Application { path, command }))
 }

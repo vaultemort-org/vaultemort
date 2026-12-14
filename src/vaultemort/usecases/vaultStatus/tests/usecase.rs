@@ -16,7 +16,8 @@ async fn reports_metadata_and_admin_role_without_decrypting_secrets() {
     .await;
 
     let admin_status = vault_status_usecase(RawParams {
-        directory: state.directory.clone(),
+        sync: SyncOptions::default(),
+        storage: Storage::file(&state.vault_file),
         token: state.token.clone(),
     })
     .await
@@ -32,7 +33,8 @@ async fn reports_metadata_and_admin_role_without_decrypting_secrets() {
     assert!(admin_status.is_admin);
 
     let observer_status = vault_status_usecase(RawParams {
-        directory: observer.state.directory.clone(),
+        sync: SyncOptions::default(),
+        storage: Storage::file(&observer.state.vault_file),
         token: observer.state.token.clone(),
     })
     .await

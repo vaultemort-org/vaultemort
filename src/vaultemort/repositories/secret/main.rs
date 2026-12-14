@@ -69,33 +69,38 @@ pub(crate) fn delete(vault: &mut Vault, path: &str) {
 }
 
 pub(crate) async fn changed_environment(
-    directory: &Path,
+    storage: &Storage,
     member: &Member,
-    prefix: &str,
-    previous: Option<PathBuf>,
-) -> Result<Option<(PathBuf, Environment)>> {
-    let Some(vault) = vault::read_changed(directory, member, previous).await? else {
+    path: &str,
+    previous: Option<Hash>,
+) -> Result<Option<(Hash, Environment)>> {
+    let Some(vault) = vault::read_changed(storage, member, previous).await? else {
         return Ok(None);
     };
 
     let id = identity::id(&vault.member);
     let mut environment = Environment::new();
 
-    for (path, ciphertext) in &vault.content.secrets {
-        let is_readable_app_secret =
-            path.starts_with(prefix) && vault_utils::recipients(&vault.content, path).contains(&id);
+    for (secret_path, ciphertext) in &vault.content.secrets {
+        let is_readable_app_secret = secret_path.starts_with(path)
+            && vault_utils::recipients(&vault.content, secret_path).contains(&id);
         if !is_readable_app_secret {
             continue;
         }
 
-        let (_, name) = path.rsplit_once('/').context("invalid secret path")?;
+        let (_, name) = secret_path
+            .rsplit_once('/')
+            .context("invalid secret path")?;
         let value = encryption::decrypt(ciphertext, &vault.member.secret_key)?;
         ensure!(!value.contains(&0), "environment value contains a NUL byte");
 
         environment.insert(name.to_owned(), OsString::from_vec(value));
     }
 
-    let revision = vault.revision.context("missing accepted revision")?;
+    let revision = vault
+        .snapshot
+        .revision
+        .context("missing accepted revision")?;
 
     Ok(Some((revision, environment)))
 }

@@ -1,5 +1,36 @@
 use super::*;
 
+mod when_a_populated_memory_replica_has_no_confirmation_time {
+    use super::*;
+
+    #[tokio::test]
+    async fn it_rejects_the_delete_without_changing_the_shared_replica() -> Result<()> {
+        let dir = tempdir()?;
+        let owner = root(dir.path());
+        let published = publish(&owner, vec![Operation::Set("/KEY".into(), "value".into())]).await;
+        let storage = Storage::memory();
+        let empty = storage::read(&storage).await?;
+        storage::write(&storage, &empty, fs::read(&owner.vault_file)?).await?;
+        let mut sync = SyncOptions::new(owner.network);
+        sync.network.check_timeout = Duration::ZERO;
+
+        let result = delete_secret_usecase(RawParams {
+            storage: storage.clone(),
+            token: owner.token,
+            sync,
+            path: "/KEY".into(),
+        })
+        .await;
+
+        assert!(matches!(
+            result,
+            Err(UsecaseError::InvalidParams(ParamError::InvalidDuration))
+        ));
+        assert_eq!(storage::revision(&storage).await?, Some(published.hash));
+        Ok(())
+    }
+}
+
 #[tokio::test]
 async fn deletes_one_secret_and_leaves_the_vault_untouched_for_an_ambiguous_path() {
     let dir = tempdir().unwrap();
@@ -16,9 +47,9 @@ async fn deletes_one_secret_and_leaves_the_vault_untouched_for_an_ambiguous_path
     let before = fs::read(&vault).unwrap();
 
     let ambiguous = RawParams {
-        directory: root.directory.clone(),
+        storage: Storage::file(&root.vault_file),
         token: root.token.clone(),
-        network: root.network.clone(),
+        sync: SyncOptions::new(root.network.clone()),
         path: "/app/../A".into(),
     };
     assert!(matches!(
@@ -29,9 +60,9 @@ async fn deletes_one_secret_and_leaves_the_vault_untouched_for_an_ambiguous_path
 
     let outsider = new_signer(&root).state;
     let attempt = RawParams {
-        directory: outsider.directory.clone(),
+        storage: Storage::file(&outsider.vault_file),
         token: outsider.token.clone(),
-        network: outsider.network.clone(),
+        sync: SyncOptions::new(outsider.network.clone()),
         path: "/app/A".into(),
     };
     assert!(matches!(
@@ -41,9 +72,9 @@ async fn deletes_one_secret_and_leaves_the_vault_untouched_for_an_ambiguous_path
     assert_eq!(fs::read(&vault).unwrap(), before);
 
     let deletion = RawParams {
-        directory: root.directory.clone(),
+        storage: Storage::file(&root.vault_file),
         token: root.token.clone(),
-        network: root.network.clone(),
+        sync: SyncOptions::new(root.network.clone()),
         path: "/app/A".into(),
     };
     assert!(delete_secret_usecase(deletion).await.is_ok());

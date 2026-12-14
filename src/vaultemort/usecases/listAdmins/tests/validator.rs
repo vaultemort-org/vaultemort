@@ -5,14 +5,15 @@ async fn validates_the_token_before_opening_the_snapshot_for_listing() {
     let dir = tempdir().unwrap();
     let root = root(&dir.path().join("absent"));
     let request = |token| RawParams {
-        directory: root.directory.clone(),
+        sync: SyncOptions::default(),
+        storage: Storage::file(&root.vault_file),
         token,
     };
     assert_eq!(
         rejection(parse_params(request(Some("invalid".into()))).await),
         ParamError::InvalidToken
     );
-    assert!(!root.directory.exists());
+    assert!(!root.vault_file.parent().unwrap().exists());
 
     let root_id = identity::id(&identity::parse_token(root.token.as_deref()).unwrap()).to_string();
     publish(&root, vec![]).await;

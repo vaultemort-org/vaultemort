@@ -6,7 +6,8 @@ async fn requires_an_existing_vault() {
     let state = root(dir.path());
     assert!(matches!(
         list_labels_usecase(RawParams {
-            directory: state.directory.clone(),
+            sync: SyncOptions::default(),
+            storage: Storage::file(&state.vault_file),
             token: state.token.clone(),
         })
         .await,

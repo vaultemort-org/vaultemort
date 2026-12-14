@@ -1,7 +1,7 @@
 use crate::arguments::{Cli, Command, network_config, publish_operations_in_argument_order};
 use clap::{CommandFactory, Parser};
 use std::time::Duration;
-use vaultemort::usecases::publish_vault::Operation;
+use vaultemort::{Storage, usecases::publish_vault::Operation};
 
 #[test]
 fn keeps_the_position_of_every_operation_in_a_mixed_publish_command() {
@@ -92,4 +92,60 @@ fn parses_endpoint_and_ip_probe_peers_with_default_and_explicit_ports() {
             "[fdaa::2]:9999".parse().unwrap(),
         ]
     );
+}
+
+#[test]
+fn decodes_a_local_file_uri() {
+    let cli = Cli::try_parse_from([
+        "vaultemort",
+        "--uri",
+        "file:///home/fred/my%20vault.json",
+        "agent",
+    ])
+    .unwrap();
+
+    let Storage::File(path) = cli.storage else {
+        panic!("expected file storage")
+    };
+    assert_eq!(path, std::path::Path::new("/home/fred/my vault.json"));
+}
+
+#[test]
+fn accepts_a_colon_in_a_local_filename() {
+    let cli = Cli::try_parse_from(["vaultemort", "--uri", "vault-12:00.json", "agent"]).unwrap();
+
+    assert!(
+        matches!(cli.storage, Storage::File(path) if path == std::path::Path::new("vault-12:00.json"))
+    );
+}
+
+#[test]
+fn selects_memory_after_the_subcommand() {
+    let cli = Cli::try_parse_from(["vaultemort", "agent", "--uri", "memory://"]).unwrap();
+
+    assert!(matches!(cli.storage, Storage::Memory(_)));
+}
+
+#[test]
+fn rejects_remote_ambiguous_and_unknown_storage_locations() {
+    for uri in [
+        "",
+        "file://darkstar/home/fred/vault.json",
+        "file:///tmp/",
+        "./directory/",
+        "./work.json/.",
+        "file:///tmp/work.json/.",
+        ".",
+        "file://:memory:",
+        "file:///tmp/vault?mode=memory",
+        "file:///tmp/vault#fragment",
+        "memory://shared",
+        "memory:/",
+        "s3://bucket/vault",
+        "//server/vault",
+    ] {
+        let result = Cli::try_parse_from(["vaultemort", "--uri", uri, "agent"]);
+
+        assert!(result.is_err(), "accepted {uri}");
+    }
 }

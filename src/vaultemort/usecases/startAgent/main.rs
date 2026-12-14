@@ -1,8 +1,6 @@
 use super::*;
 
-pub async fn start_agent_usecase(
-    raw_params: RawParams<impl Fn(AgentEvent) + Sync>,
-) -> UsecaseResult {
+pub async fn start_agent_usecase(raw_params: RawParams) -> UsecaseResult {
     let params = parse_params(raw_params).await?;
 
     let status = sync_and_supervise_application(params).await?;
@@ -10,35 +8,39 @@ pub async fn start_agent_usecase(
 }
 
 // support
-async fn sync_and_supervise_application(params: Params<impl Fn(AgentEvent) + Sync>) -> Result<i32> {
+async fn sync_and_supervise_application(params: Params) -> Result<i32> {
     let agent = mesh::open_agent(
-        &params.directory,
+        &params.storage,
         &params.member,
         params.schedule,
-        params.network,
+        params.sync.network,
     )
     .await?;
 
-    let stop = params.shutdown.child_token();
+    let stop = params.sync.shutdown.child_token();
     let _cancel_on_drop = stop.clone().drop_guard();
     let (verified_tx, verified) = watch::channel(false);
-    let networking = synchronize(
-        &params.directory,
-        &agent,
-        &stop,
-        verified_tx,
-        &params.report,
-    );
+    let report = params.sync.report.as_ref();
+
+    let networking = async {
+        let result = synchronize(&params.storage, &agent, &stop, verified_tx, report).await;
+
+        if result.is_err() {
+            stop.cancel();
+        }
+
+        result
+    };
 
     let Some(app) = params.application else {
-        networking.await;
+        networking.await?;
         return Ok(0);
     };
 
     let application = async {
-        let report_retry = |message| (params.report)(AgentEvent::Retry(message));
+        let report_retry = |message| report(AgentEvent::Retry(message));
         let status = supervise(
-            &params.directory,
+            &params.storage,
             &params.member,
             app,
             verified,
@@ -46,10 +48,13 @@ async fn sync_and_supervise_application(params: Params<impl Fn(AgentEvent) + Syn
             Some(&report_retry),
         )
         .await;
+
         stop.cancel();
         status
     };
 
-    let (_, status) = join!(networking, application);
-    status
+    let (synced, status) = join!(networking, application);
+    synced?;
+    let status = status?;
+    Ok(status)
 }

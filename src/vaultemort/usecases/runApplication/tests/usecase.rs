@@ -5,10 +5,10 @@ async fn rejects_a_missing_command_before_watching_for_a_vault() {
     let dir = tempdir().unwrap();
     let state = root(dir.path());
     let request = RawParams {
-        directory: state.directory.clone(),
+        storage: Storage::file(&state.vault_file),
         token: state.token.clone(),
-        shutdown: CancellationToken::new(),
-        prefix: "/app/".into(),
+        sync: SyncOptions::default(),
+        path: "/app/".into(),
         command: Vec::new(),
     };
     let result = run_application_usecase(request).await;
@@ -16,7 +16,7 @@ async fn rejects_a_missing_command_before_watching_for_a_vault() {
         result,
         Err(UsecaseError::InvalidParams(ParamError::InvalidCommand))
     ));
-    assert!(!dir.path().join(".vaultemort").exists());
+    assert!(!dir.path().join("vaultemort.json.lock").exists());
 }
 
 #[tokio::test]
@@ -26,10 +26,10 @@ async fn stops_the_running_application_when_a_replacement_vault_is_unreadable() 
     publish(&state, vec![]).await;
     let pid_file = dir.path().join("child.pid");
     let request = RawParams {
-        directory: state.directory.clone(),
+        storage: Storage::file(&state.vault_file),
         token: state.token.clone(),
-        shutdown: CancellationToken::new(),
-        prefix: "/".into(),
+        sync: SyncOptions::default(),
+        path: "/".into(),
         command: vec![
             "sh".into(),
             "-c".into(),

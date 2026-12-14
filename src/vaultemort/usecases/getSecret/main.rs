@@ -1,42 +1,18 @@
 use super::*;
 
-pub async fn get_secret_usecase(
-    raw_params: RawParams<impl Fn(AgentEvent) + Sync>,
-) -> UsecaseResult {
+pub async fn get_secret_usecase(raw_params: RawParams) -> UsecaseResult {
     let params = parse_params(raw_params).await?;
 
-    if params.sync {
-        sync_replica_or_fail_if_interrupted(&params).await?;
+    if params.refresh {
+        mesh::refresh(&params.storage, &params.member, &params.sync).await?;
+    } else {
+        mesh::sync_if_empty(&params.storage, &params.member, &params.sync).await?;
     }
 
-    let value = read_secret(&params.directory, params.member, &params.path).await?;
-    Ok(value)
-}
+    let vault = vault::open(&params.storage, params.member).await?;
 
-// support
-async fn sync_replica_or_fail_if_interrupted(
-    params: &Params<impl Fn(AgentEvent) + Sync>,
-) -> Result<()> {
-    let agent = mesh::open_agent(
-        &params.directory,
-        &params.member,
-        Schedule::Once,
-        params.network.clone(),
-    )
-    .await?;
-
-    sync_once(&params.directory, &agent, &params.shutdown, &params.report).await?;
-
-    if params.shutdown.is_cancelled() {
-        bail!("synchronization cancelled");
-    }
-
-    Ok(())
-}
-
-async fn read_secret(directory: &Path, member: Member, path: &str) -> Result<Vec<u8>> {
-    let vault = vault::open(directory, member).await?;
-    let secret = secret::get(&vault, path)?;
+    // A refresh can change the reader's grants.
+    let secret = secret::get(&vault, &params.path)?;
 
     let value = secret::read(secret)?;
     Ok(value)

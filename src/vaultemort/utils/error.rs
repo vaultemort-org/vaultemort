@@ -10,19 +10,21 @@ pub enum Rejection {
     InvalidToken,
     #[error("the signer is not authorized for this change")]
     Unauthorized,
-    #[error("this directory is bound to a different vault")]
+    #[error("this replica is bound to a different vault")]
     WrongVault,
-    #[error("no accepted vault in this directory")]
+    #[error("no accepted vault in this replica")]
     MissingVault,
+    #[error("in-memory storage requires peer confirmation; --no-confirm is not supported")]
+    MemoryConfirmation,
     #[error("this secret does not exist or is not readable with this identity")]
     UnreadableSecret,
     #[error("the local clock is behind the accepted version")]
     ClockBehind,
-    #[error("expected an absolute secret path or a directory prefix ending in /")]
+    #[error("expected an absolute secret path or a directory path ending in /")]
     InvalidPath,
     #[error("a pinned root's enrollment cannot be removed")]
     RootEnrollment,
-    #[error("expected a path prefix and a nonempty application command together")]
+    #[error("expected a directory path and a nonempty application command together")]
     InvalidCommand,
     #[error("synchronization durations must be greater than zero")]
     InvalidDuration,
@@ -30,6 +32,24 @@ pub enum Rejection {
     UnexpectedInterval,
     #[error("another agent already owns this replica")]
     AgentRunning,
+}
+
+#[derive(Debug, Error)]
+pub enum SyncError {
+    #[error("synchronization cancelled")]
+    Cancelled,
+    #[error("in-memory storage cannot initialize a vault; synchronize with an existing peer first")]
+    MissingPeer,
+}
+
+#[derive(Debug, Error)]
+pub(crate) enum StorageError {
+    #[error("the vault changed since it was read")]
+    Stale,
+    #[error("the vault file stayed locked by another process for 5s")]
+    Locked,
+    #[error("another broadcast is still running")]
+    BroadcastRunning,
 }
 
 #[derive(Debug, Error)]

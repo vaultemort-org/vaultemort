@@ -2,28 +2,24 @@ mod agent;
 mod broadcast;
 mod sync;
 
-use super::vault::{accept_publication, supersedes};
+use super::vault::{accept_publication, read_accepted, supersedes};
 use crate::{
-    Member,
+    Member, Storage,
     utils::{
         error::Rejection,
         identity,
         mesh::{self as net, Mesh},
-        storage::{self, BroadcastReceipt},
+        storage::{self, Role},
         vault as vault_utils,
     },
 };
-use anyhow::{Context, Result, anyhow, bail, ensure};
+use anyhow::{Result, anyhow, bail, ensure};
 use iroh::{EndpointAddr, EndpointId};
 use iroh_blobs::Hash;
 use iroh_docs::engine::LiveEvent;
 use n0_future::StreamExt;
-use std::{
-    fs::File,
-    path::{Path, PathBuf},
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::HashSet, sync::Arc, time::Duration};
+use sync::{check_selected, publish_newer_local_vault};
 use tokio::{
     sync::{mpsc, watch},
     task::JoinSet,
@@ -31,9 +27,34 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-pub use crate::utils::mesh::NetworkConfig;
-pub(crate) use agent::{open_agent, sync_once, synchronize};
+pub use crate::utils::{error::SyncError, mesh::NetworkConfig};
+pub(crate) use agent::{
+    check_sync_timeout, open_agent, refresh, sync_if_empty, sync_once, synchronize,
+};
 pub(super) use broadcast::broadcast;
+
+#[derive(Clone)]
+pub struct SyncOptions {
+    pub network: NetworkConfig,
+    pub shutdown: CancellationToken,
+    pub report: Arc<dyn Fn(AgentEvent) + Send + Sync>,
+}
+
+impl SyncOptions {
+    pub fn new(network: NetworkConfig) -> Self {
+        Self {
+            network,
+            shutdown: CancellationToken::new(),
+            report: Arc::new(|_| {}),
+        }
+    }
+}
+
+impl Default for SyncOptions {
+    fn default() -> Self {
+        Self::new(NetworkConfig::default())
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(crate) enum Schedule {
@@ -58,32 +79,30 @@ pub(crate) type Reporter<'a> = &'a (dyn Fn(AgentEvent) + Sync);
 
 pub(crate) struct Agent {
     member: Member,
+    needs_initial_sync: bool,
     schedule: Schedule,
     network: NetworkConfig,
-    directory: PathBuf,
-    _lease: File,
-}
-
-enum Delivery {
-    Announced,
-    InSession,
-    Open(File, PathBuf),
+    _claim: storage::Claim,
 }
 
 #[derive(Default)]
 struct PublicationTracker {
-    checked: Option<(Hash, Option<PathBuf>, bool)>,
+    checked: Option<(Hash, Option<Hash>, bool)>,
     downloading: Option<Hash>,
     recovery: JoinSet<Result<()>>,
 }
 
 #[cfg(test)]
-use {
-    crate::{MeshTopic, usecases::publish_vault::Operation},
-    iroh::{RelayMode, SecretKey},
-    std::fs,
-    sync::{check_selected, publish_newer_local_vault},
-};
+mod tests {
+    use super::*;
+    use crate::test_support::{TestVault, enroll, new_signer, publish, root};
+    use crate::{MeshTopic, usecases::publish_vault::Operation};
+    use iroh::{RelayMode, SecretKey};
+    use std::fs;
 
-#[cfg(test)]
-mod test;
+    mod broadcast;
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    mod open_agent;
+    mod publish_newer_local_vault;
+    mod sync_once;
+}

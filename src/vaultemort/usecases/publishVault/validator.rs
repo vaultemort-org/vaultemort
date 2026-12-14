@@ -18,33 +18,37 @@ pub(super) enum ValidatedOperation {
     RemoveLabel(EndpointId),
 }
 
-pub struct RawParams<F> {
+pub struct RawParams {
     pub confirm: bool,
-    pub report: F,
     pub token: Option<String>,
-    pub directory: PathBuf,
-    pub network: NetworkConfig,
+    pub storage: Storage,
+    pub sync: SyncOptions,
     pub operations: Vec<Operation>,
     pub expected_version: Option<VaultVersion>,
 }
 
-pub(super) struct Params<F> {
+pub(super) struct Params {
     pub confirm: bool,
-    pub report: F,
+    pub sync: SyncOptions,
     pub vault: Vault,
-    pub network: NetworkConfig,
     pub operations: Vec<ValidatedOperation>,
 }
 
-pub(super) async fn parse_params<F: Fn(AgentEvent)>(raw_params: RawParams<F>) -> Result<Params<F>> {
-    if raw_params.confirm && raw_params.network.check_timeout.is_zero() {
+pub(super) async fn parse_params(raw_params: RawParams) -> Result<Params> {
+    let admin = member::get(raw_params.token.as_deref())?;
+
+    if !raw_params.confirm && storage::requires_confirmation(&raw_params.storage) {
+        return Err(ParamError::MemoryConfirmation.into());
+    }
+
+    if raw_params.confirm && raw_params.sync.network.check_timeout.is_zero() {
         return Err(ParamError::InvalidDuration.into());
     }
 
-    let admin = member::get(raw_params.token.as_deref())?;
     let operations = validate_operations(raw_params.operations)?;
 
-    let vault = vault::open_or_create(&raw_params.directory, admin).await?;
+    mesh::sync_if_empty(&raw_params.storage, &admin, &raw_params.sync).await?;
+    let vault = vault::open_or_create(&raw_params.storage, admin).await?;
     vault::require_admin(&vault)?;
 
     if let Some(expected_version) = raw_params.expected_version {
@@ -53,9 +57,8 @@ pub(super) async fn parse_params<F: Fn(AgentEvent)>(raw_params: RawParams<F>) ->
 
     Ok(Params {
         confirm: raw_params.confirm,
-        report: raw_params.report,
         vault,
-        network: raw_params.network,
+        sync: raw_params.sync,
         operations,
     })
 }
@@ -69,27 +72,31 @@ fn validate_operations(operations: Vec<Operation>) -> Result<Vec<ValidatedOperat
                 if !vault_utils::is_secret_path(&path) {
                     return Err(ParamError::InvalidPath);
                 }
+
                 validated.push(ValidatedOperation::Set(path, value));
             }
             Operation::Delete(path) => {
                 if !vault_utils::is_secret_path(&path) {
                     return Err(ParamError::InvalidPath);
                 }
+
                 validated.push(ValidatedOperation::Delete(path));
             }
-            Operation::AddMember(prefix, id) => {
-                if !vault_utils::is_prefix(&prefix) {
+            Operation::AddMember(path, id) => {
+                if !vault_utils::is_directory_path(&path) {
                     return Err(ParamError::InvalidPath);
                 }
+
                 let id = identity::parse_id(&id).map_err(|_| ParamError::InvalidId)?;
-                validated.push(ValidatedOperation::AddMember(prefix, id));
+                validated.push(ValidatedOperation::AddMember(path, id));
             }
-            Operation::RemoveMember(prefix, id) => {
-                if !vault_utils::is_prefix(&prefix) {
+            Operation::RemoveMember(path, id) => {
+                if !vault_utils::is_directory_path(&path) {
                     return Err(ParamError::InvalidPath);
                 }
+
                 let id = identity::parse_id(&id).map_err(|_| ParamError::InvalidId)?;
-                validated.push(ValidatedOperation::RemoveMember(prefix, id));
+                validated.push(ValidatedOperation::RemoveMember(path, id));
             }
             Operation::SetLabel(id, text) => {
                 let id = identity::parse_id(&id).map_err(|_| ParamError::InvalidId)?;
@@ -97,6 +104,7 @@ fn validate_operations(operations: Vec<Operation>) -> Result<Vec<ValidatedOperat
                 if trimmed.is_empty() || trimmed.chars().count() > 80 {
                     return Err(ParamError::InvalidLabel);
                 }
+
                 validated.push(ValidatedOperation::SetLabel(id, trimmed));
             }
             Operation::RemoveLabel(id) => {

@@ -5,24 +5,25 @@ async fn rejects_a_malformed_grant_before_opening_the_replica() {
     let dir = tempdir().unwrap();
     let directory = dir.path().join("absent");
     let valid_id = identity::id(&identity::issue_root()).to_string();
-    let grant = |prefix: &str, id: &str| RawParams {
-        directory: directory.clone(),
-        token: None,
-        network: Default::default(),
-        prefix: prefix.into(),
+    let owner = root(&directory);
+    let grant = |token, path: &str, id: &str| RawParams {
+        storage: Storage::file(directory.join("vaultemort.json")),
+        token,
+        sync: SyncOptions::default(),
+        path: path.into(),
         id: id.into(),
     };
 
     assert_eq!(
-        rejection(parse_params(grant("/app", &valid_id)).await),
+        rejection(parse_params(grant(owner.token.clone(), "/app", &valid_id)).await),
         ParamError::InvalidPath
     );
     assert_eq!(
-        rejection(parse_params(grant("/app/", "not-an-id")).await),
+        rejection(parse_params(grant(owner.token, "/app/", "not-an-id")).await),
         ParamError::InvalidId
     );
     assert_eq!(
-        rejection(parse_params(grant("/app/", &valid_id)).await),
+        rejection(parse_params(grant(None, "/app/", &valid_id)).await),
         ParamError::InvalidToken
     );
     assert!(!directory.exists());
@@ -34,10 +35,10 @@ async fn a_grant_requires_an_admin_of_the_open_vault() {
     let root = root(&dir.path().join("absent"));
     let recipient_id = identity::id(&identity::issue_root()).to_string();
     let grant = |issuer: &TestVault| RawParams {
-        directory: issuer.directory.clone(),
+        storage: Storage::file(&issuer.vault_file),
         token: issuer.token.clone(),
-        network: issuer.network.clone(),
-        prefix: "/app/".into(),
+        sync: SyncOptions::new(issuer.network.clone()),
+        path: "/app/".into(),
         id: recipient_id.clone(),
     };
 
@@ -48,6 +49,6 @@ async fn a_grant_requires_an_admin_of_the_open_vault() {
         ParamError::Unauthorized
     );
     let params = parse_params(grant(&root)).await.unwrap();
-    assert_eq!(params.prefix, "/app/");
+    assert_eq!(params.path, "/app/");
     assert_eq!(params.id.to_string(), recipient_id);
 }

@@ -8,7 +8,8 @@ async fn lists_each_enrolled_admin_id() {
     let id = identity::id(&identity::parse_token(state.token.as_deref()).unwrap()).to_string();
 
     let Ok(admins) = list_admins_usecase(RawParams {
-        directory: state.directory.clone(),
+        sync: SyncOptions::default(),
+        storage: Storage::file(&state.vault_file),
         token: state.token.clone(),
     })
     .await
@@ -24,7 +25,8 @@ async fn needs_an_accepted_vault_matching_the_token_topic() {
     let state = root(dir.path());
     assert!(matches!(
         list_admins_usecase(RawParams {
-            directory: state.directory.clone(),
+            sync: SyncOptions::default(),
+            storage: Storage::file(&state.vault_file),
             token: state.token.clone(),
         })
         .await,
@@ -35,7 +37,8 @@ async fn needs_an_accepted_vault_matching_the_token_topic() {
     let other = root(dir.path());
     assert!(matches!(
         list_admins_usecase(RawParams {
-            directory: state.directory.clone(),
+            sync: SyncOptions::default(),
+            storage: Storage::file(&state.vault_file),
             token: other.token.clone(),
         })
         .await,
