@@ -26,42 +26,18 @@ mod when_restarting_with_a_missing_blob {
         doc.start_sync(vec![]).await?;
 
         let first_stop = CancellationToken::new();
-        let (synced, mut events) = mpsc::unbounded_channel();
-        let first = spawn(start_agent_usecase(RawParams {
-            storage: Storage::file(&reader.vault_file),
-            token: reader.token.clone(),
-            sync: SyncOptions {
-                network: NetworkConfig {
-                    peers: vec![router.endpoint().addr()],
-                    ..reader.network.clone()
-                },
-                shutdown: first_stop.clone(),
-                report: Arc::new(move |event| {
-                    if matches!(event, AgentEvent::Synced(_)) {
-                        let _ = synced.send(());
-                    }
-                }),
-            },
-            mode: SyncMode::Live,
-            interval: None,
-            path: None,
-            command: Vec::new(),
-        }));
-        timeout(Duration::from_secs(10), events.recv())
-            .await?
-            .context("no initial sync")?;
+        let _cancel_first = first_stop.clone().drop_guard();
+        let first = start_with_missing_blob(&reader, &first_stop, &router).await?;
         let active = reader.vault_file.clone();
         assert!(!active.exists());
         first_stop.cancel();
-        assert!(matches!(first.await?, Ok(0)));
+        assert_eq!(first.await??, 0);
 
         let _blob = blobs.add_slice(&bytes).await?;
         let second_stop = CancellationToken::new();
-        let second = start_replica(
-            reader.clone(),
-            second_stop.clone(),
-            vec![router.endpoint().addr()],
-        );
+        let _cancel_second = second_stop.clone().drop_guard();
+        let second = start_replica(&reader, &second_stop, &router);
+
         timeout(Duration::from_secs(30), async {
             while !active.exists() {
                 sleep(Duration::from_millis(50)).await;
@@ -71,7 +47,7 @@ mod when_restarting_with_a_missing_blob {
         .context("restarted replica did not recover the missing blob")?;
         assert_eq!(fs::read(active)?, bytes);
         second_stop.cancel();
-        assert!(matches!(second.await?, Ok(0)));
+        assert_eq!(second.await??, 0);
         router.shutdown().await?;
         Ok(())
     }
@@ -120,11 +96,7 @@ mod when_a_publisher_returns {
             .await?;
         doc.start_sync(vec![]).await?;
         let stop = CancellationToken::new();
-        let agent = start_replica(
-            offline.clone(),
-            stop.clone(),
-            vec![router.endpoint().addr()],
-        );
+        let agent = start_replica(&offline, &stop, &router);
         timeout(Duration::from_secs(15), async {
             while fs::read(&offline.vault_file).ok().as_ref() != Some(&newer) {
                 sleep(Duration::from_millis(40)).await;
@@ -219,20 +191,8 @@ mod when_a_peer_is_missing_its_selected_blob {
         .await;
         let stop = CancellationToken::new();
         let _cancel = stop.clone().drop_guard();
-        let (retry, mut retries) = mpsc::unbounded_channel();
-        let mut params = agent_request(&writer, stop.clone(), move |event| {
-            if let AgentEvent::Retry(reason) = event
-                && reason.starts_with("blob recovery:")
-            {
-                let _ = retry.send(());
-            }
-        });
-        params.sync.network.peers = vec![router.endpoint().addr()];
 
-        let agent = spawn(start_agent_usecase(params));
-        timeout(Duration::from_secs(10), retries.recv())
-            .await?
-            .context("no attempt to fetch the missing blob")?;
+        let agent = start_with_missing_blob(&writer, &stop, &router).await?;
 
         let selected = doc
             .get_exact(author, b"vault", false)
@@ -308,6 +268,43 @@ mod when_syncing_at_intervals {
 }
 
 // support
+// Document sync can finish before the agent has tried to download the selected blob.
+async fn start_with_missing_blob(
+    replica: &TestVault,
+    stop: &CancellationToken,
+    router: &Router,
+) -> Result<JoinHandle<UsecaseResult>> {
+    let (retry, mut retries) = mpsc::unbounded_channel();
+    let mut params = agent_request(replica, stop.clone(), move |event| {
+        if let AgentEvent::Retry(reason) = event {
+            let _ = retry.send(reason);
+        }
+    });
+    params.sync.network.peers = vec![router.endpoint().addr()];
+    let agent = spawn(start_agent_usecase(params));
+
+    let mut last_retry = None;
+    timeout(Duration::from_secs(30), async {
+        while let Some(reason) = retries.recv().await {
+            if reason.starts_with("blob recovery:") {
+                return Ok(());
+            }
+
+            last_retry = Some(reason);
+        }
+
+        Err(anyhow::anyhow!(
+            "agent stopped before fetching the missing blob"
+        ))
+    })
+    .await
+    .with_context(|| {
+        format!("no attempt to fetch the missing blob; last retry: {last_retry:?}")
+    })??;
+
+    Ok(agent)
+}
+
 async fn wait_for_publication(doc: &Doc, author: AuthorId, hash: Hash) -> Result<()> {
     timeout(Duration::from_secs(10), async {
         loop {
@@ -349,30 +346,11 @@ async fn serve_topic(topic: &MeshTopic) -> Result<(Router, Doc, MemStore)> {
 }
 
 fn start_replica(
-    reader: TestVault,
-    stop: CancellationToken,
-    peers: Vec<EndpointAddr>,
+    reader: &TestVault,
+    stop: &CancellationToken,
+    router: &Router,
 ) -> JoinHandle<UsecaseResult> {
-    let network = NetworkConfig {
-        relay: RelayMode::Disabled,
-        dns: false,
-        mdns: false,
-        peers,
-        ..NetworkConfig::default()
-    };
-    spawn(async move {
-        start_agent_usecase(RawParams {
-            storage: Storage::file(&reader.vault_file),
-            token: reader.token,
-            sync: SyncOptions {
-                shutdown: stop,
-                ..SyncOptions::new(network)
-            },
-            mode: SyncMode::Live,
-            interval: None,
-            path: None,
-            command: Vec::new(),
-        })
-        .await
-    })
+    let mut params = agent_request(reader, stop.clone(), |_| {});
+    params.sync.network.peers = vec![router.endpoint().addr()];
+    spawn(start_agent_usecase(params))
 }

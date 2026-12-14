@@ -90,12 +90,17 @@ pub enum PublishError {
 }
 
 #[cfg(test)]
-use {
-    super::{admin, member, secret},
-    crate::usecases::{publish_vault::Operation, remove_admin},
-    main::{publish, sign},
-    std::fs,
-};
+mod tests {
+    use super::*;
+    use crate::repositories::{admin, member, secret};
+    use crate::test_support::{enroll, new_signer, publish as publish_ops, read, root};
+    use crate::usecases::{publish_vault::Operation, remove_admin};
+    use crate::utils::encryption;
+    use main::{publish, sign};
+    use std::collections::BTreeSet;
+    use std::fs;
 
-#[cfg(test)]
-mod test;
+    mod accept_publication;
+    mod publish;
+    mod sign;
+}

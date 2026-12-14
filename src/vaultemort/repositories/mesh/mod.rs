@@ -93,11 +93,16 @@ struct PublicationTracker {
 }
 
 #[cfg(test)]
-use {
-    crate::{MeshTopic, usecases::publish_vault::Operation},
-    iroh::{RelayMode, SecretKey},
-    std::fs,
-};
+mod tests {
+    use super::*;
+    use crate::test_support::{TestVault, enroll, new_signer, publish, root};
+    use crate::{MeshTopic, usecases::publish_vault::Operation};
+    use iroh::{RelayMode, SecretKey};
+    use std::fs;
 
-#[cfg(test)]
-mod test;
+    mod broadcast;
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    mod open_agent;
+    mod publish_newer_local_vault;
+    mod sync_once;
+}

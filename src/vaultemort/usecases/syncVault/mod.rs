@@ -26,10 +26,10 @@ mod tests {
         start_agent::{self, SyncMode, start_agent_usecase},
     };
     use crate::{SyncError, utils::identity};
-    use std::{fs, sync::Arc, time::Duration};
+    use std::{fs, path::Path, sync::Arc, time::Duration};
     use tempfile::tempdir;
     use tokio::{sync::mpsc, time::timeout};
-    use tokio_util::sync::CancellationToken;
+    use tokio_util::sync::{CancellationToken, DropGuard};
 
     mod usecase;
     mod validator;

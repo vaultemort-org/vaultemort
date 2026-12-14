@@ -24,7 +24,13 @@ pub(crate) enum ReadableSecret {
 pub(super) type Environment = BTreeMap<String, OsString>;
 
 #[cfg(test)]
-use {super::member, crate::usecases::publish_vault::Operation, tempfile::tempdir};
+mod tests {
+    use super::*;
+    use crate::repositories::member;
+    use crate::test_support::{publish, root};
+    use crate::usecases::publish_vault::Operation;
+    use tempfile::tempdir;
 
-#[cfg(test)]
-mod test;
+    mod changed_environment;
+    mod get;
+}

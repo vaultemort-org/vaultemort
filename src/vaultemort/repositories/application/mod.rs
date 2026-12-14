@@ -32,11 +32,12 @@ struct ProcessState {
 }
 
 #[cfg(test)]
-use {
-    crate::{usecases::publish_vault::Operation, utils::identity},
-    std::fs,
-    tokio::time::{sleep, timeout},
-};
+mod tests {
+    use super::*;
+    use crate::test_support::{publish, root};
+    use crate::{usecases::publish_vault::Operation, utils::identity};
+    use std::fs;
+    use tokio::time::{sleep, timeout};
 
-#[cfg(test)]
-mod test;
+    mod supervise;
+}
