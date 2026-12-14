@@ -5,38 +5,51 @@ pub async fn start_agent_usecase(
 ) -> UsecaseResult {
     let params = parse_params(raw_params).await?;
 
+    let status = sync_and_supervise_application(params).await?;
+    Ok(status)
+}
+
+// support
+async fn sync_and_supervise_application(params: Params<impl Fn(AgentEvent) + Sync>) -> Result<i32> {
+    let agent = mesh::open_agent(
+        &params.directory,
+        &params.member,
+        params.schedule,
+        params.network,
+    )
+    .await?;
+
     let stop = params.shutdown.child_token();
     let _cancel_on_drop = stop.clone().drop_guard();
     let (verified_tx, verified) = watch::channel(false);
     let networking = synchronize(
         &params.directory,
-        &params.agent,
+        &agent,
         &stop,
         verified_tx,
         &params.report,
     );
 
-    let status = if let Some(app) = params.application {
-        let application = async {
-            let report_retry = |message| (params.report)(AgentEvent::Retry(message));
-            let status = supervise(
-                &params.directory,
-                &params.member,
-                app,
-                verified,
-                stop.clone(),
-                Some(&report_retry),
-            )
-            .await;
-            stop.cancel();
-            status
-        };
-        let (_, status) = join!(networking, application);
-        status?
-    } else {
+    let Some(app) = params.application else {
         networking.await;
-        0
+        return Ok(0);
     };
 
-    Ok(status)
+    let application = async {
+        let report_retry = |message| (params.report)(AgentEvent::Retry(message));
+        let status = supervise(
+            &params.directory,
+            &params.member,
+            app,
+            verified,
+            stop.clone(),
+            Some(&report_retry),
+        )
+        .await;
+        stop.cancel();
+        status
+    };
+
+    let (_, status) = join!(networking, application);
+    status
 }

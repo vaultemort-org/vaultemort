@@ -10,6 +10,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+use tokio_util::sync::CancellationToken;
 
 #[derive(Clone)]
 pub(crate) struct TestVault {
@@ -34,7 +35,7 @@ pub(crate) fn rejection<T>(result: anyhow::Result<T>) -> Rejection {
 pub(crate) fn root(directory: &Path) -> TestVault {
     let admin = generate_admin::generate_admin_usecase(generate_admin::RawParams {
         token: None,
-        peers: Vec::new(),
+        network: NetworkConfig::default(),
     })
     .expect("expected a node identity");
 
@@ -55,7 +56,7 @@ pub(crate) fn root(directory: &Path) -> TestVault {
 pub(crate) fn new_signer(state: &TestVault) -> Signer {
     let admin = generate_admin::generate_admin_usecase(generate_admin::RawParams {
         token: state.token.clone(),
-        peers: Vec::new(),
+        network: NetworkConfig::default(),
     })
     .expect("expected a node identity");
 
@@ -87,9 +88,8 @@ pub(crate) async fn publish(state: &TestVault, operations: Vec<Operation>) -> Pu
 }
 
 pub(crate) async fn publish_pending(state: &TestVault, operations: Vec<Operation>) -> u64 {
-    // A busy mesh session cannot service this command before its zero-length deadline.
     let replica = storage::lock(&state.directory).unwrap();
-    let lease = storage::try_lease(&replica, "mesh.lock").unwrap().unwrap();
+    let busy_mesh_session = storage::try_lease(&replica, "mesh.lock").unwrap().unwrap();
     drop(replica);
 
     let mut state = state.clone();
@@ -104,7 +104,7 @@ pub(crate) async fn publish_pending(state: &TestVault, operations: Vec<Operation
         expected_version: None,
     })
     .await;
-    drop(lease);
+    drop(busy_mesh_session);
 
     let Err(UsecaseError::Failure(error)) = result else {
         panic!("expected broadcast to fail after commit")
@@ -133,6 +133,10 @@ pub(crate) async fn read(state: &TestVault, path: &str) -> Option<Vec<u8>> {
     let params = get_secret::RawParams {
         directory: state.directory.clone(),
         token: state.token.clone(),
+        network: state.network.clone(),
+        sync: false,
+        shutdown: CancellationToken::new(),
+        report: |_| {},
         path: path.into(),
     };
     match get_secret::get_secret_usecase(params).await {

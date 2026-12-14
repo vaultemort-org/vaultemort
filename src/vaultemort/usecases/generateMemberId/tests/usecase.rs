@@ -35,6 +35,10 @@ async fn returns_the_registered_identity_only_after_its_grant_is_committed() {
     let value = get_secret::get_secret_usecase(get_secret::RawParams {
         directory: reader.directory.clone(),
         token: reader.token.clone(),
+        network: reader.network.clone(),
+        sync: false,
+        shutdown: CancellationToken::new(),
+        report: |_| {},
         path: "/app/KEY".into(),
     })
     .await;

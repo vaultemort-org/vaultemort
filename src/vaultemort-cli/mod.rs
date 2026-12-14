@@ -2,7 +2,7 @@ mod arguments;
 #[path = "main.rs"]
 mod cli;
 
-use arguments::{Cli, Command, Mode, network_config};
+use arguments::{Cli, Command, network_config};
 use clap::{
     ArgAction, ArgMatches, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum,
 };
@@ -19,7 +19,7 @@ use std::{
 use tokio::signal::unix::{SignalKind, signal};
 use tokio_util::sync::CancellationToken;
 use vaultemort::{
-    DEFAULT_PROBE_PORT, Member, NetworkConfig, PeerTarget, UsecaseError, UsecaseResult, identity,
+    DEFAULT_PROBE_PORT, NetworkConfig, PeerTarget, UsecaseError, UsecaseResult, identity,
     parse_peer, resolve_peers,
     usecases::{
         add_admin::{RawParams as AddAdmin, add_admin_usecase},
@@ -46,29 +46,15 @@ use vaultemort::{
 
 const FAILED: u8 = 1;
 const INVALID_INPUT: u8 = 2;
-const STOPPED_BY_SIGNAL: i32 = 143;
+const STOPPED_BY_SIGNAL: u8 = 143;
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    match cli::run().await {
-        Ok(status) => ExitCode::from(status as u8),
+    let stop = CancellationToken::new();
 
-        Err(UsecaseError::InvalidParams(error)) => {
-            eprintln!("vaultemort: {error}");
-            ExitCode::from(INVALID_INPUT)
-        }
+    let result = cli::run(&stop).await;
 
-        Err(UsecaseError::Failure(error)) => {
-            if let Some(registration) = error.downcast_ref::<RegistrationFailure>() {
-                cli::print_member(&registration.member);
-                eprintln!("vaultemort: {:#}", registration.error);
-            } else {
-                eprintln!("vaultemort: {error:#}");
-            }
-
-            ExitCode::from(FAILED)
-        }
-    }
+    cli::exit_code(&stop, result)
 }
 
 #[cfg(test)]

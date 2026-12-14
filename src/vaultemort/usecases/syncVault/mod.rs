@@ -1,14 +1,18 @@
 mod main;
 mod validator;
 
-use crate::repositories::{
-    member,
-    mesh::{self, Agent, Schedule, sync_once},
+use crate::{
+    Member,
+    repositories::{
+        member,
+        mesh::{self, Schedule, sync_once},
+        vault,
+    },
 };
 use anyhow::Result;
-use std::{path::PathBuf, sync::Arc};
+use std::path::PathBuf;
 use tokio_util::sync::CancellationToken;
-use validator::parse_params;
+use validator::{Params, parse_params};
 
 pub use crate::repositories::mesh::{AgentEvent, NetworkConfig};
 pub use crate::utils::error::{Rejection as ParamError, UsecaseError};

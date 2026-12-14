@@ -6,15 +6,16 @@ use crate::{
     repositories::{
         application::{Application, supervise},
         member,
-        mesh::{self, Agent, Schedule, synchronize},
+        mesh::{self, Schedule, synchronize},
+        vault,
     },
     utils::vault as vault_utils,
 };
 use anyhow::Result;
-use std::{ffi::OsString, path::PathBuf, sync::Arc, time::Duration};
+use std::{ffi::OsString, path::PathBuf, time::Duration};
 use tokio::{join, sync::watch};
 use tokio_util::sync::CancellationToken;
-use validator::parse_params;
+use validator::{Params, parse_params};
 
 pub use crate::repositories::mesh::{AgentEvent, NetworkConfig};
 pub use crate::utils::error::{Rejection as ParamError, UsecaseError};

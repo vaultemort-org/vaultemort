@@ -154,6 +154,15 @@ pub(super) enum Mode {
     Interval,
 }
 
+impl From<Mode> for SyncMode {
+    fn from(mode: Mode) -> Self {
+        match mode {
+            Mode::Live => SyncMode::Live,
+            Mode::Interval => SyncMode::Interval,
+        }
+    }
+}
+
 #[derive(Args)]
 pub(super) struct NetworkOptions {
     /// Bind only these IP:port addresses (repeatable or comma-separated via VAULTEMORT_BIND).
