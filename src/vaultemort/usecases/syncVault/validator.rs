@@ -10,30 +10,27 @@ pub struct RawParams<F> {
 }
 
 pub(super) struct Params<F> {
+    pub schedule: Schedule,
     pub directory: PathBuf,
-    pub agent: Arc<Agent>,
+    pub member: Member,
+    pub network: NetworkConfig,
     pub shutdown: CancellationToken,
     pub report: F,
 }
 
 pub(super) async fn parse_params<F>(raw_params: RawParams<F>) -> Result<Params<F>> {
     let member = member::get(raw_params.token.as_deref())?;
+    vault::check_topic(&raw_params.directory, &member).await?;
 
     if raw_params.network.check_timeout.is_zero() {
         return Err(ParamError::InvalidDuration.into());
     }
 
-    let agent = mesh::open_agent(
-        &raw_params.directory,
-        &member,
-        raw_params.confirm.map_or(Schedule::Once, Schedule::Confirm),
-        raw_params.network,
-    )
-    .await?;
-
     Ok(Params {
+        schedule: raw_params.confirm.map_or(Schedule::Once, Schedule::Confirm),
         directory: raw_params.directory,
-        agent,
+        member,
+        network: raw_params.network,
         shutdown: raw_params.shutdown,
         report: raw_params.report,
     })

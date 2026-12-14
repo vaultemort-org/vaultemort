@@ -25,10 +25,11 @@ async fn checks_the_command_and_interval_before_binding_a_vault() {
 }
 
 #[tokio::test]
-async fn returns_the_open_agent_and_holds_its_lease_until_the_context_is_dropped() {
+async fn accepts_the_same_request_repeatedly_without_touching_the_directory() {
     let dir = tempdir().unwrap();
-    let state = root(&dir.path().join("absent"));
-    let request = RawParams {
+    let directory = dir.path().join("absent");
+    let state = root(&directory);
+    let request = || RawParams {
         sync: SyncMode::Interval,
         interval: None,
         prefix: Some("/app/".into()),
@@ -36,14 +37,12 @@ async fn returns_the_open_agent_and_holds_its_lease_until_the_context_is_dropped
         ..raw_params(&state)
     };
 
-    let params = parse_params(request).await.unwrap();
-    assert_eq!(
-        rejection(parse_params(raw_params(&state)).await),
-        ParamError::AgentRunning
-    );
-    assert_eq!(params.application.as_ref().unwrap().prefix, "/app/");
-    drop(params);
-    assert!(parse_params(raw_params(&state)).await.is_ok());
+    let first = parse_params(request()).await.unwrap();
+    let second = parse_params(request()).await.unwrap();
+
+    assert_eq!(first.application.unwrap().prefix, "/app/");
+    assert_eq!(second.application.unwrap().prefix, "/app/");
+    assert!(!directory.exists());
 }
 
 // support
