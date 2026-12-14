@@ -14,15 +14,15 @@ pub(super) async fn run(stop: &CancellationToken) -> UsecaseResult<i32> {
     let network = network_config(cli.network);
     let token = env::var("VAULTEMORT_TOKEN").ok();
 
-    if matches!(storage, Storage::Memory(_))
-        || matches!(
+    let local_read = matches!(storage, Storage::File(_))
+        && matches!(
             command,
-            Command::Get { refresh: true, .. }
-                | Command::Run { .. }
-                | Command::Agent { .. }
-                | Command::Sync
-        )
-    {
+            Command::Admins
+                | Command::Members
+                | Command::Secrets
+                | Command::Get { refresh: false, .. }
+        );
+    if !local_read {
         cancel_on_signal(stop)?;
     }
 
@@ -244,21 +244,27 @@ pub(super) async fn run(stop: &CancellationToken) -> UsecaseResult<i32> {
 }
 
 pub(super) fn exit_code(stop: &CancellationToken, result: UsecaseResult<i32>) -> ExitCode {
+    let code = match result {
+        Ok(0) => 0,
+        Ok(status) => return ExitCode::from(status as u8),
+        Err(UsecaseError::InvalidParams(error)) => {
+            eprintln!("vaultemort: {error}");
+            INVALID_INPUT
+        }
+        Err(UsecaseError::Failure(error)) => {
+            if !matches!(error.downcast_ref(), Some(SyncError::Cancelled)) {
+                print_failure(&error);
+            }
+
+            FAILED
+        }
+    };
+
     if stop.is_cancelled() {
         return ExitCode::from(STOPPED_BY_SIGNAL);
     }
 
-    match result {
-        Ok(status) => ExitCode::from(status as u8),
-        Err(UsecaseError::InvalidParams(error)) => {
-            eprintln!("vaultemort: {error}");
-            ExitCode::from(INVALID_INPUT)
-        }
-        Err(UsecaseError::Failure(error)) => {
-            print_failure(&error);
-            ExitCode::from(FAILED)
-        }
-    }
+    ExitCode::from(code)
 }
 
 // support

@@ -677,7 +677,8 @@ A single JSON file stores the complete encrypted, signed vault and its versions.
 Compute the revision hash from the file bytes. Write a private temporary file in
 the same directory, sync it, then atomically rename it over the vault and sync
 the directory. The companion lock file coordinates agents and writers and holds
-no state. A copy of the JSON is sufficient to start a new replica.
+no state. A command that cannot take the lock within 5 seconds fails instead of
+waiting for a stuck process. A copy of the JSON is sufficient to start a new replica.
 
 On Linux and Android, independent byte ranges coordinate file transactions,
 agent ownership and short broadcasts. Other Unix systems lock the directory

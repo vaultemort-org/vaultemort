@@ -35,6 +35,14 @@ pub enum Rejection {
 }
 
 #[derive(Debug, Error)]
+pub enum SyncError {
+    #[error("synchronization cancelled")]
+    Cancelled,
+    #[error("in-memory storage cannot initialize a vault; synchronize with an existing peer first")]
+    MissingPeer,
+}
+
+#[derive(Debug, Error)]
 pub enum UsecaseError {
     #[error(transparent)]
     InvalidParams(#[from] Rejection),

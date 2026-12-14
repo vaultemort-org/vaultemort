@@ -19,10 +19,15 @@ use std::{
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
     sync::{Arc, Weak},
+    thread,
+    time::{Duration, Instant},
 };
 use tempfile::NamedTempFile;
 use tokio::sync::{Mutex, OwnedMutexGuard};
 use url::Url;
+
+// Transactions hold the lock for milliseconds; a longer wait means a stuck process.
+const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Clones share a replica. Each call to `Storage::memory()` starts empty.
 #[derive(Clone)]
@@ -38,7 +43,7 @@ impl Storage {
         }
 
         let path = file::parse_path(uri)?;
-        Ok(Self::File(path))
+        Ok(Self::file(path))
     }
 
     pub fn file(path: impl Into<PathBuf>) -> Self {

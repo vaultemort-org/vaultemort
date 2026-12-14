@@ -25,7 +25,26 @@ pub(super) fn parse_path(value: &str) -> Result<PathBuf> {
 pub(super) fn lock(path: &Path) -> Result<FileReplica> {
     validate_path(path)?;
     create_private_directories(parent(path))?;
-    let lock = lock_transaction(path)?;
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let lock = open_lock(path)?;
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    let lock = File::open(parent(path))?;
+
+    // Kernel lock waits cannot time out, so poll until the deadline.
+    let started = Instant::now();
+    loop {
+        if try_lock(&lock, 0)? {
+            break;
+        }
+
+        ensure!(
+            started.elapsed() < LOCK_TIMEOUT,
+            "the vault file stayed locked by another process for {}s",
+            LOCK_TIMEOUT.as_secs()
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
 
     let bytes = match OpenOptions::new()
         .read(true)
@@ -58,27 +77,21 @@ pub(super) fn try_lease(path: &Path, kind: LeaseKind) -> Result<Option<Lease>> {
         LeaseKind::Agent => 1,
         LeaseKind::Broadcast => 2,
     };
-    let range = lock_range(offset);
-
-    match fcntl(&lock, FcntlArg::F_OFD_SETLK(&range)) {
-        Ok(_) => Ok(Some(Lease::File { _lock: lock })),
-        Err(Errno::EAGAIN | Errno::EACCES) => Ok(None),
-        Err(error) => Err(error.into()),
+    if !try_lock(&lock, offset)? {
+        return Ok(None);
     }
+
+    Ok(Some(Lease::File { _lock: lock }))
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
 pub(super) fn try_lease(path: &Path, kind: LeaseKind) -> Result<Option<Lease>> {
     let lock = open_lock(path)?;
-    if matches!(kind, LeaseKind::Broadcast) {
-        return Ok(Some(Lease::File { _lock: lock }));
+    if matches!(kind, LeaseKind::Agent) && !try_lock(&lock, 0)? {
+        return Ok(None);
     }
 
-    match lock.try_lock() {
-        Ok(()) => Ok(Some(Lease::File { _lock: lock })),
-        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
-        Err(std::fs::TryLockError::Error(error)) => Err(error.into()),
-    }
+    Ok(Some(Lease::File { _lock: lock }))
 }
 
 pub(super) fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -106,31 +119,31 @@ fn validate_path(path: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
-fn lock_transaction(path: &Path) -> Result<File> {
-    let lock = open_lock(path)?;
-    let range = lock_range(0);
-    fcntl(&lock, FcntlArg::F_OFD_SETLKW(&range))?;
-    Ok(lock)
-}
-
 // Open file description locks can cover bytes beyond EOF without writing them.
 #[cfg(any(target_os = "linux", target_os = "android"))]
-fn lock_range(offset: libc::off_t) -> libc::flock {
-    libc::flock {
+fn try_lock(lock: &File, offset: libc::off_t) -> Result<bool> {
+    let range = libc::flock {
         l_type: libc::F_WRLCK as _,
         l_whence: libc::SEEK_SET as _,
         l_start: offset,
         l_len: 1,
         l_pid: 0,
+    };
+
+    match fcntl(lock, FcntlArg::F_OFD_SETLK(&range)) {
+        Ok(_) => Ok(true),
+        Err(Errno::EAGAIN | Errno::EACCES) => Ok(false),
+        Err(error) => Err(error.into()),
     }
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
-fn lock_transaction(path: &Path) -> Result<File> {
-    let lock = File::open(parent(path))?;
-    lock.lock()?;
-    Ok(lock)
+fn try_lock(lock: &File, _offset: libc::off_t) -> Result<bool> {
+    match lock.try_lock() {
+        Ok(()) => Ok(true),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(false),
+        Err(std::fs::TryLockError::Error(error)) => Err(error.into()),
+    }
 }
 
 fn parent(path: &Path) -> &Path {

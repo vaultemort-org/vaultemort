@@ -27,7 +27,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-pub use crate::utils::mesh::NetworkConfig;
+pub use crate::utils::{error::SyncError, mesh::NetworkConfig};
 pub(crate) use agent::{
     open_agent, refresh, should_refresh, sync_if_empty, sync_once, synchronize,
 };
@@ -54,14 +54,6 @@ impl Default for SyncOptions {
     fn default() -> Self {
         Self::new(NetworkConfig::default())
     }
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum SyncError {
-    #[error("synchronization cancelled")]
-    Cancelled,
-    #[error("in-memory storage cannot initialize a vault; synchronize with an existing peer first")]
-    MissingPeer,
 }
 
 #[derive(Clone, Copy)]

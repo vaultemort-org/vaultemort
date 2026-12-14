@@ -19,7 +19,7 @@ use std::{
 use tokio::signal::unix::{SignalKind, signal};
 use tokio_util::sync::CancellationToken;
 use vaultemort::{
-    DEFAULT_PROBE_PORT, NetworkConfig, PeerTarget, Storage, SyncOptions, UsecaseError,
+    DEFAULT_PROBE_PORT, NetworkConfig, PeerTarget, Storage, SyncError, SyncOptions, UsecaseError,
     UsecaseResult, identity, parse_peer, resolve_peers,
     usecases::{
         add_admin::{RawParams as AddAdmin, add_admin_usecase},
