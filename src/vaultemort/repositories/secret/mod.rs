@@ -1,15 +1,22 @@
 mod main;
 
-use super::vault::{self, Vault};
-use crate::{
-    Member, Storage,
-    utils::{encryption, error::Rejection, identity, vault as vault_utils},
-};
-use anyhow::{Context, Result, ensure};
+#[cfg(not(target_arch = "wasm32"))]
+use super::vault;
+use super::vault::Vault;
+use crate::utils::{encryption, error::Rejection, identity, vault as vault_utils};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::{Member, Storage};
+#[cfg(not(target_arch = "wasm32"))]
+use anyhow::Context;
+use anyhow::{Result, ensure};
 use iroh::SecretKey;
+#[cfg(not(target_arch = "wasm32"))]
 use iroh_blobs::Hash;
-use std::{collections::BTreeMap, ffi::OsString, os::unix::ffi::OsStringExt};
+use std::collections::BTreeMap;
+#[cfg(not(target_arch = "wasm32"))]
+use std::{ffi::OsString, os::unix::ffi::OsStringExt};
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) use main::changed_environment;
 pub(crate) use main::{delete, get, list, list_paths, read, set};
 
@@ -21,6 +28,7 @@ pub(crate) enum ReadableSecret {
     },
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) type Environment = BTreeMap<String, OsString>;
 
 #[cfg(test)]

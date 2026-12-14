@@ -4,10 +4,11 @@ use crate::utils::{
 };
 use anyhow::{Result, ensure};
 use iroh::{EndpointId, SecretKey};
+use n0_future::time::SystemTime;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 const ADMINS_SIGNING_DOMAIN: &[u8] = b"vaultemort:v1:admins\0";
@@ -174,9 +175,29 @@ pub(crate) fn decrypt_labels_with_changed_admins(
 }
 
 pub(crate) fn is_clock_behind(previous: &SignedVault, next: &VaultContent) -> Result<bool> {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)?
+        .as_secs();
     let behind = now < last_version(previous, next);
     Ok(behind)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) async fn wait_for_next_version(
+    previous: Option<&SignedVault>,
+    next: &VaultContent,
+) -> Result<()> {
+    let Some(previous) = previous else {
+        return Ok(());
+    };
+
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?;
+    let first_available = Duration::from_secs(last_version(previous, next) + 1);
+    if now < first_available {
+        n0_future::time::sleep((first_available - now).min(Duration::from_secs(1))).await;
+    }
+
+    Ok(())
 }
 
 pub(crate) fn encrypt_and_sign(
@@ -371,9 +392,10 @@ fn last_version(previous: &SignedVault, next: &VaultContent) -> u64 {
 }
 
 fn next_version(previous_version: u64) -> Result<u64> {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH)?;
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?;
     let first_available = Duration::from_secs(previous_version + 1);
 
+    #[cfg(not(target_arch = "wasm32"))]
     if now < first_available {
         std::thread::sleep((first_available - now).min(Duration::from_secs(1)));
     }
