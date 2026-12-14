@@ -29,6 +29,40 @@ mod when_document_sync_fails {
         use super::*;
 
         #[tokio::test]
+        async fn it_finishes_verification_before_advertising_the_revision() -> anyhow::Result<()> {
+            let dir = tempfile::tempdir()?;
+            let owner = root(dir.path());
+            let publication = publish(&owner, vec![]).await;
+            let peer = confirmation_peer(&owner).await?;
+            peer.accepted.send_replace(Some(publication.hash));
+            let agent =
+                open_agent(&peer.storage, &peer.member, Schedule::Once, peer.network).await?;
+            let mut mesh = net::open(
+                peer.member.secret_key.clone(),
+                &peer.member.topic,
+                &agent.network,
+            )
+            .await?;
+            let mut advertised = mesh.accepted.subscribe();
+            let (verified, _) = watch::channel(false);
+
+            // The publisher is free to disconnect on the first advertised hash.
+            tokio::select! {
+                biased;
+                _ = advertised.changed() => panic!("advertised while still waiting for the peer"),
+                result = time::timeout(
+                    agent.network.check_timeout,
+                    agent::watch_document(&peer.storage, &agent, &mut mesh, &verified, &|_| {}),
+                ) => result??,
+            }
+
+            assert!(*verified.borrow());
+            assert_eq!(*advertised.borrow(), Some(publication.hash));
+            peer.router.shutdown().await?;
+            net::close(mesh).await
+        }
+
+        #[tokio::test]
         async fn it_reports_the_peer_as_synced_and_verified() -> anyhow::Result<()> {
             let dir = tempfile::tempdir()?;
             let owner = root(&dir.path().join("owner"));

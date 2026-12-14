@@ -235,7 +235,7 @@ fn sync_timeout(agent: &Agent) -> anyhow::Error {
     error
 }
 
-async fn watch_document(
+pub(super) async fn watch_document(
     storage: &Storage,
     agent: &Agent,
     mesh: &mut Mesh,
@@ -338,12 +338,31 @@ async fn watch_document(
         let mut accepted_hash =
             check_selected(&mut tracker, storage, &agent.member, mesh, report_retry).await?;
 
-        let can_confirm_local = matches!(agent.schedule, Schedule::Once)
-            && !synced_with_peer
-            && (!failed_peers.is_empty() || peer_confirmation.is_some());
-
-        if accepted_hash.is_none() && can_confirm_local {
+        let needs_peer = matches!(agent.schedule, Schedule::Once) && !synced_with_peer;
+        if needs_peer
+            && accepted_hash.is_none()
+            && (!failed_peers.is_empty() || peer_confirmation.is_some())
+        {
             accepted_hash = local_hash_for_confirmation(storage, &agent.member, mesh).await?;
+        }
+
+        let confirmed_peer = peer_confirmation
+            .filter(|(_, hash)| Some(*hash) == accepted_hash)
+            .map(|(peer, _)| peer);
+
+        // A publisher may disconnect as soon as we advertise this hash. Finish
+        // our own one-shot verification first, including any fallback request.
+        if needs_peer && let Some(hash) = accepted_hash {
+            let Some(peer) = confirmed_peer else {
+                for peer in failed_peers.drain() {
+                    request_confirmation(mesh, peer, hash, &mut pending, &mut peer_confirmations);
+                }
+                continue;
+            };
+
+            report(AgentEvent::Synced(peer));
+            net::remember_peer(mesh, peer).await;
+            synced_with_peer = true;
         }
 
         if *mesh.accepted.borrow() != accepted_hash {
@@ -355,32 +374,10 @@ async fn watch_document(
             continue;
         };
 
-        let confirmed_peer = peer_confirmation
-            .filter(|(_, confirmed_hash)| *confirmed_hash == hash)
-            .map(|(peer, _)| peer);
-
         let ready = match agent.schedule {
             Schedule::Confirm(expected) => {
                 ensure!(hash == expected, crate::PublishError::StaleDraft);
                 confirmed_peer.is_some()
-            }
-            Schedule::Once if !synced_with_peer => {
-                let Some(peer) = confirmed_peer else {
-                    for peer in failed_peers.drain() {
-                        request_confirmation(
-                            mesh,
-                            peer,
-                            hash,
-                            &mut pending,
-                            &mut peer_confirmations,
-                        );
-                    }
-                    continue;
-                };
-
-                report(AgentEvent::Synced(peer));
-                net::remember_peer(mesh, peer).await;
-                true
             }
             _ => synced_with_peer,
         };

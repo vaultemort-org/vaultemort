@@ -92,6 +92,7 @@ mod when_peer_sync_starts {
 
 mod when_a_peer_connects_once {
     use super::*;
+    use anyhow::Context;
 
     #[tokio::test]
     async fn it_confirms_before_the_peer_disconnects() -> anyhow::Result<()> {
@@ -99,6 +100,7 @@ mod when_a_peer_connects_once {
         let owner = root(&dir.path().join("owner"));
         let peer = new_signer(&owner).state;
         let publication = publish(&owner, vec![]).await;
+        let replica = dir.path().join("peer").join("vaultemort.json");
 
         let (addresses, mut listening) = mpsc::unbounded_channel();
         let publisher = sync_vault_usecase(RawParams {
@@ -109,6 +111,7 @@ mod when_a_peer_connects_once {
                 network: owner.network,
                 shutdown: CancellationToken::new(),
                 report: Arc::new(move |event| {
+                    eprintln!("publisher: {event:?}");
                     if let AgentEvent::Listening { address, .. } = event {
                         let _ = addresses.send(address);
                     }
@@ -120,17 +123,22 @@ mod when_a_peer_connects_once {
             let publisher_address = listening.recv().await.expect("publisher started");
             let mut network = peer.network;
             network.peers = vec![publisher_address];
+            let mut sync = SyncOptions::new(network);
+            sync.report = Arc::new(|event| eprintln!("receiver: {event:?}"));
 
             sync_vault_usecase(RawParams {
                 confirm: None,
                 token: peer.token,
-                storage: Storage::file(dir.path().join("peer").join("vaultemort.json")),
-                sync: SyncOptions::new(network),
+                storage: Storage::file(&replica),
+                sync,
             })
             .await
+            .context("receiver failed to sync")
         };
 
+        let publisher = async { publisher.await.context("publisher failed to confirm") };
         tokio::try_join!(publisher, receiver)?;
+        assert_eq!(iroh_blobs::Hash::new(fs::read(replica)?), publication.hash);
         Ok(())
     }
 }
