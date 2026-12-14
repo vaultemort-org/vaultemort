@@ -26,8 +26,10 @@ pub mod publish_vault;
 pub mod remove_admin;
 #[path = "removeMember/mod.rs"]
 pub mod remove_member;
+#[cfg(not(target_arch = "wasm32"))]
 #[path = "runApplication/mod.rs"]
 pub mod run_application;
+#[cfg(not(target_arch = "wasm32"))]
 #[path = "startAgent/mod.rs"]
 pub mod start_agent;
 #[path = "syncVault/mod.rs"]

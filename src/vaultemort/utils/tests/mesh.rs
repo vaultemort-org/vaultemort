@@ -3,7 +3,6 @@ use crate::{
     utils::{identity, mesh},
 };
 use iroh::{RelayMode, SecretKey};
-use n0_future::StreamExt;
 use std::time::Duration;
 
 #[tokio::test]
@@ -32,7 +31,6 @@ async fn two_endpoints_synchronize_a_vault_over_a_shared_mesh_topic() {
     assert_eq!(mesh::address(&publisher).id, publisher_key.public());
     assert_eq!(mesh::address(&subscriber).id, subscriber_key.public());
 
-    let mut events = subscriber.doc.subscribe().await.unwrap();
     mesh::publish(&publisher, b"payload".to_vec())
         .await
         .unwrap();
@@ -41,13 +39,14 @@ async fn two_endpoints_synchronize_a_vault_over_a_shared_mesh_topic() {
 
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
-            if let Some(hash) = mesh::selected_hash(&subscriber).await.unwrap()
-                && let Some(bytes) = mesh::content(&subscriber, hash).await
-            {
-                assert_eq!(bytes, b"payload");
-                break;
+            if let Some(hash) = mesh::selected_hash(&subscriber).await.unwrap() {
+                mesh::recover(&subscriber, hash).await.unwrap();
+                if let Some(bytes) = mesh::content(&subscriber, hash).await {
+                    assert_eq!(bytes, b"payload");
+                    break;
+                }
             }
-            let _ = events.next().await;
+            let _ = subscriber.events.recv().await;
         }
     })
     .await

@@ -46,6 +46,7 @@ pub enum SyncError {
 pub(crate) enum StorageError {
     #[error("the vault changed since it was read")]
     Stale,
+    #[cfg(not(target_arch = "wasm32"))]
     #[error("the vault file stayed locked by another process for 5s")]
     Locked,
     #[error("another broadcast is still running")]

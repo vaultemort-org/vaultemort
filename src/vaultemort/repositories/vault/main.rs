@@ -54,6 +54,7 @@ pub(crate) async fn open_or_create(storage: &Storage, member: Member) -> Result<
     Ok(vault)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) async fn read_changed(
     storage: &Storage,
     member: &Member,
@@ -152,7 +153,13 @@ pub(crate) async fn commit_confirmed(vault: Vault, sync: &SyncOptions) -> Result
 }
 
 pub(crate) async fn sign(vault: Vault) -> Result<SignedDraft> {
+    #[cfg(not(target_arch = "wasm32"))]
     let draft = tokio::task::spawn_blocking(move || seal(vault)).await??;
+    #[cfg(target_arch = "wasm32")]
+    let draft = {
+        vault_utils::wait_for_next_version(vault.previous.as_ref(), &vault.content).await?;
+        seal(vault)?
+    };
     Ok(draft)
 }
 

@@ -1,9 +1,11 @@
 use crate::{MeshTopic, utils::identity};
 use anyhow::Result;
+#[cfg(target_arch = "wasm32")]
+use anyhow::ensure;
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey,
     address_lookup::MemoryLookup,
-    endpoint::presets,
+    endpoint::{RecvStream, SendStream, presets},
     protocol::{AcceptError, ProtocolHandler, Router},
 };
 use iroh_blobs::{
@@ -11,33 +13,62 @@ use iroh_blobs::{
     api::downloader::{Downloader, Shuffled},
     store::mem::MemStore,
 };
-use iroh_docs::{
-    AuthorId, Capability,
-    api::Doc,
-    protocol::Docs,
-    store::{DownloadPolicy, FilterKind},
+use iroh_gossip::{
+    api::{Event as GossipEvent, GossipReceiver, GossipSender},
+    net::Gossip,
 };
-use iroh_gossip::net::Gossip;
+#[cfg(not(target_arch = "wasm32"))]
 use iroh_mdns_address_lookup::{DiscoveryEvent, MdnsAddressLookup};
-use n0_future::{Stream, StreamExt};
+use n0_future::{
+    Stream, StreamExt,
+    future::Boxed as BoxedFuture,
+    task::{self, JoinHandle},
+    time::{self, Instant, SystemTime},
+};
+#[cfg(not(target_arch = "wasm32"))]
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::{
-    collections::BTreeMap,
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    collections::{BTreeMap, HashSet},
+    net::{IpAddr, SocketAddr},
     pin::Pin,
+    sync::{Arc, Mutex as StdMutex},
     time::Duration,
 };
-use tokio::{
-    net::UdpSocket,
-    sync::watch,
-    task::JoinHandle,
-    time::{self, Instant},
-};
+#[cfg(not(target_arch = "wasm32"))]
+use tokio::net::UdpSocket;
+use tokio::sync::{mpsc, watch};
+use tokio_util::sync::CancellationToken;
 
-const VAULT_KEY: &[u8] = b"vault";
+#[cfg(not(target_arch = "wasm32"))]
 const PROBE_REQUEST_PREFIX: &[u8] = b"vaultemort:probe:v1:";
+#[cfg(not(target_arch = "wasm32"))]
 const PROBE_RESPONSE_PREFIX: &[u8] = b"vaultemort:peer:v1:";
+#[cfg(not(target_arch = "wasm32"))]
 const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
 pub const DEFAULT_PROBE_PORT: u16 = 11204;
+
+const SELECTION_BODY_BYTES: usize = 40;
+const SELECTION_MAC_BYTES: usize = 32;
+const SELECTION_FRAME_BYTES: usize = SELECTION_BODY_BYTES + SELECTION_MAC_BYTES;
+const MAX_FUTURE_SKEW: Duration = Duration::from_secs(10 * 60);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Selection {
+    timestamp: u64,
+    hash: Hash,
+}
+
+#[derive(Debug)]
+pub(crate) enum MeshEvent {
+    Synced {
+        peer: EndpointId,
+        result: Result<(), String>,
+    },
+    Updated {
+        from: Option<EndpointId>,
+    },
+    NeighborUp(EndpointId),
+}
 
 #[derive(Clone)]
 pub enum PeerTarget {
@@ -125,15 +156,27 @@ impl Default for NetworkConfig {
 pub(crate) struct Mesh {
     router: Router,
     pub accepted: watch::Sender<Option<Hash>>,
-    pub doc: Doc,
-    author: AuthorId,
+    pub events: mpsc::UnboundedReceiver<MeshEvent>,
+    events_sender: mpsc::UnboundedSender<MeshEvent>,
+    selection: Arc<StdMutex<Option<Selection>>>,
+    sync_key: [u8; 32],
+    in_flight: Arc<StdMutex<HashSet<EndpointId>>>,
+    sync_timeout: Duration,
+    shutdown: CancellationToken,
+    gossip_sender: GossipSender,
+    gossip_task: JoinHandle<()>,
     vault_id: String,
     blobs: MemStore,
     downloader: Downloader,
     lookup: MemoryLookup,
+    #[cfg(not(target_arch = "wasm32"))]
     probe_peers: Vec<SocketAddr>,
+    #[cfg(not(target_arch = "wasm32"))]
     probe_task: Option<JoinHandle<()>>,
+    #[cfg(not(target_arch = "wasm32"))]
     pub discovery: Pin<Box<dyn Stream<Item = EndpointAddr> + Send + Sync>>,
+    #[cfg(target_arch = "wasm32")]
+    pub discovery: Pin<Box<dyn Stream<Item = EndpointAddr>>>,
     pub peers: BTreeMap<EndpointId, EndpointAddr>,
 }
 
@@ -170,49 +213,109 @@ pub(crate) async fn open(
 
     let blobs = MemStore::default();
     let gossip = Gossip::builder().spawn(endpoint.clone());
-    let docs = Docs::memory()
-        .spawn(endpoint.clone(), (*blobs).clone(), gossip.clone())
+    let gossip_topic = gossip
+        .subscribe(identity::gossip_topic_id(topic), vec![])
         .await?;
-
-    let author = identity::topic_author(topic);
-    let namespace = identity::topic_namespace(topic);
-    docs.author_import(author.clone()).await?;
-
-    let doc = docs.import_namespace(Capability::Write(namespace)).await?;
-    doc.set_download_policy(DownloadPolicy::NothingExcept(vec![FilterKind::Exact(
-        VAULT_KEY.into(),
-    )]))
-    .await?;
+    let (gossip_sender, gossip_receiver) = gossip_topic.split();
 
     let vault_id = identity::topic_vault_id(topic);
+    let sync_key = identity::topic_sync_key(topic);
+    let selection = Arc::new(StdMutex::new(None));
+    let (events_sender, events) = mpsc::unbounded_channel();
+    let gossip_task = spawn_gossip_listener(
+        gossip_receiver,
+        selection.clone(),
+        sync_key,
+        events_sender.clone(),
+    );
+
+    #[cfg(not(target_arch = "wasm32"))]
     let probe_task = start_probe_responder(&endpoint, &vault_id, config).await;
 
     let downloader = blobs.downloader(&endpoint);
     let (accepted, revisions) = watch::channel(None);
+    let sync_handler = VaultSync {
+        selection: selection.clone(),
+        sync_key,
+        events: events_sender.clone(),
+    };
     let router = Router::builder(endpoint)
+        .accept(sync_protocol(&vault_id), sync_handler)
         .accept(
             confirmation_protocol(&vault_id),
             AcceptedRevision(revisions),
         )
         .accept(iroh_blobs::ALPN, BlobsProtocol::new(&blobs, None))
         .accept(iroh_gossip::ALPN, gossip)
-        .accept(iroh_docs::ALPN, docs)
         .spawn();
 
     Ok(Mesh {
         accepted,
         router,
-        doc,
-        author: author.id(),
+        events,
+        events_sender,
+        selection,
+        sync_key,
+        in_flight: Arc::new(StdMutex::new(HashSet::new())),
+        sync_timeout: config.check_timeout,
+        shutdown: CancellationToken::new(),
+        gossip_sender,
+        gossip_task,
         vault_id,
         blobs,
         downloader,
         discovery,
         lookup,
+        #[cfg(not(target_arch = "wasm32"))]
         probe_peers: config.probe_peers.clone(),
+        #[cfg(not(target_arch = "wasm32"))]
         probe_task,
         peers: BTreeMap::new(),
     })
+}
+
+#[derive(Debug)]
+struct VaultSync {
+    selection: Arc<StdMutex<Option<Selection>>>,
+    sync_key: [u8; 32],
+    events: mpsc::UnboundedSender<MeshEvent>,
+}
+
+impl ProtocolHandler for VaultSync {
+    async fn accept(&self, connection: iroh::endpoint::Connection) -> Result<(), AcceptError> {
+        let peer = connection.remote_id();
+        let (mut send, mut recv) = connection.accept_bi().await?;
+
+        let incoming = read_selection(&mut recv, &self.sync_key).await;
+        let incoming = match incoming {
+            Ok(selection) => selection,
+            Err(error) => {
+                let _ = self.events.send(MeshEvent::Synced {
+                    peer,
+                    result: Err(error.to_string()),
+                });
+                return Err(AcceptError::from_err(std::io::Error::other(error)));
+            }
+        };
+
+        let current = *self.selection.lock().unwrap();
+        write_selection(&mut send, current, &self.sync_key)
+            .await
+            .map_err(|error| AcceptError::from_err(std::io::Error::other(error)))?;
+        let _ = send.finish();
+        let _ = send.stopped().await;
+
+        if let Some(incoming) = incoming {
+            merge_selection(&self.selection, incoming, &self.events, Some(peer));
+        }
+
+        let _ = self.events.send(MeshEvent::Synced {
+            peer,
+            result: Ok(()),
+        });
+
+        Ok(())
+    }
 }
 
 // Only report revisions accepted by the replica, never a pending document entry.
@@ -239,6 +342,10 @@ impl ProtocolHandler for AcceptedRevision {
     }
 }
 
+fn sync_protocol(vault_id: &str) -> String {
+    format!("vaultemort/sync/1/{vault_id}")
+}
+
 fn confirmation_protocol(vault_id: &str) -> String {
     format!("vaultemort/accepted/1/{vault_id}")
 }
@@ -257,14 +364,90 @@ pub(crate) async fn confirmation_only_peer(
     Ok((router, accepted))
 }
 
+#[cfg(test)]
+pub(crate) struct TestPeer {
+    mesh: Mesh,
+}
+
+#[cfg(test)]
+impl TestPeer {
+    pub(crate) async fn start(topic: &MeshTopic) -> Result<Self> {
+        let config = NetworkConfig {
+            bind: vec!["127.0.0.1:0".parse()?],
+            relay: RelayMode::Disabled,
+            mdns: false,
+            dns: false,
+            probe_port: 0,
+            ..NetworkConfig::default()
+        };
+        let mesh = open(SecretKey::generate(), topic, &config).await?;
+        Ok(Self { mesh })
+    }
+
+    pub(crate) fn addr(&self) -> EndpointAddr {
+        address(&self.mesh)
+    }
+
+    pub(crate) async fn add_blob(&self, bytes: &[u8]) -> Result<()> {
+        self.mesh
+            .blobs
+            .add_slice(bytes)
+            .with_named_tag(b"vaultemort-test")
+            .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn next_event(&mut self) -> Option<MeshEvent> {
+        self.mesh.events.recv().await
+    }
+
+    pub(crate) async fn download_from(&self, hash: Hash, peer: EndpointId) -> Result<Vec<u8>> {
+        let addr = remote_address(self.mesh.router.endpoint(), peer).await;
+        self.mesh.lookup.add_endpoint_info(addr);
+        self.mesh
+            .blobs
+            .downloader(self.mesh.router.endpoint())
+            .download(hash, [peer])
+            .await?;
+        let bytes = self.mesh.blobs.get_bytes(hash).await?;
+        Ok(bytes.to_vec())
+    }
+
+    pub(crate) fn select_hash(&self, hash: Hash) {
+        select_local(&self.mesh.selection, hash);
+    }
+
+    pub(crate) async fn publish_bytes(&self, bytes: Vec<u8>) -> Result<Hash> {
+        let hash = Hash::new(&bytes);
+        self.add_blob(&bytes).await?;
+        let next = select_local(&self.mesh.selection, hash);
+        let payload = encode_selection(next, &self.mesh.sync_key).to_vec();
+        let _ = self.mesh.gossip_sender.broadcast(payload.into()).await;
+        Ok(hash)
+    }
+
+    pub(crate) fn selected_hash(&self) -> Option<Hash> {
+        self.mesh.selection.lock().unwrap().map(|entry| entry.hash)
+    }
+
+    pub(crate) async fn shutdown(self) -> Result<()> {
+        close(self.mesh).await
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn select_hash(mesh: &Mesh, hash: Hash) {
+    select_local(&mesh.selection, hash);
+}
+
 pub(crate) fn wait_for_confirmation(
     mesh: &Mesh,
     peer_id: EndpointId,
     expected: Hash,
-) -> impl Future<Output = Result<()>> + Send + 'static {
+) -> BoxedFuture<Result<()>> {
     let endpoint = mesh.router.endpoint().clone();
     let protocol = confirmation_protocol(&mesh.vault_id);
-    async move {
+    Box::pin(async move {
         let peer = remote_address(&endpoint, peer_id).await;
         let connection = endpoint.connect(peer, protocol.as_bytes()).await?;
         let mut stream = connection.accept_uni().await?;
@@ -275,7 +458,7 @@ pub(crate) fn wait_for_confirmation(
                 return Ok(());
             }
         }
-    }
+    })
 }
 
 pub(crate) fn address(mesh: &Mesh) -> EndpointAddr {
@@ -297,19 +480,50 @@ pub(crate) fn add_peer(mesh: &mut Mesh, peer: EndpointAddr) {
 }
 
 pub(crate) async fn connect(mesh: &Mesh) -> Result<()> {
-    let peers = mesh.peers.values().cloned().collect();
-    mesh.doc.start_sync(peers).await?;
+    let peers: Vec<EndpointAddr> = mesh.peers.values().cloned().collect();
+    let peer_ids: Vec<EndpointId> = peers.iter().map(|peer| peer.id).collect();
+    if !peer_ids.is_empty() {
+        let _ = mesh.gossip_sender.join_peers(peer_ids).await;
+    }
+
+    for peer in peers {
+        spawn_selection_exchange(mesh, peer);
+    }
+
+    Ok(())
+}
+
+pub(crate) async fn sync_peer(mesh: &Mesh, peer: EndpointAddr) -> Result<()> {
+    let _ = mesh.gossip_sender.join_peers(vec![peer.id]).await;
+    spawn_selection_exchange(mesh, peer);
     Ok(())
 }
 
 pub(crate) async fn publish(mesh: &Mesh, bytes: Vec<u8>) -> Result<()> {
-    mesh.doc.set_bytes(mesh.author, VAULT_KEY, bytes).await?;
-    connect(mesh).await
+    let hash = Hash::new(&bytes);
+    mesh.blobs
+        .add_slice(&bytes)
+        .with_named_tag(b"vaultemort-vault")
+        .await?;
+
+    let next = select_local(&mesh.selection, hash);
+    let peer_ids: Vec<EndpointId> = mesh.peers.keys().copied().collect();
+    if !peer_ids.is_empty() {
+        let _ = mesh.gossip_sender.join_peers(peer_ids).await;
+    }
+
+    let payload = encode_selection(next, &mesh.sync_key).to_vec();
+    let _ = mesh.gossip_sender.broadcast(payload.into()).await;
+
+    for peer in mesh.peers.values().cloned() {
+        spawn_selection_exchange(mesh, peer);
+    }
+
+    Ok(())
 }
 
 pub(crate) async fn selected_hash(mesh: &Mesh) -> Result<Option<Hash>> {
-    let entry = mesh.doc.get_exact(mesh.author, VAULT_KEY, false).await?;
-    let hash = entry.map(|entry| entry.content_hash());
+    let hash = mesh.selection.lock().unwrap().map(|entry| entry.hash);
     Ok(hash)
 }
 
@@ -327,17 +541,14 @@ pub(crate) async fn restore_content(mesh: &Mesh, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn recover(
-    mesh: &Mesh,
-    hash: Hash,
-) -> impl Future<Output = Result<()>> + Send + 'static {
+pub(crate) fn recover(mesh: &Mesh, hash: Hash) -> BoxedFuture<Result<()>> {
     let downloader = mesh.downloader.clone();
     let peers = mesh.peers.keys().copied().collect();
 
-    async move {
+    Box::pin(async move {
         downloader.download(hash, Shuffled::new(peers)).await?;
         Ok(())
-    }
+    })
 }
 
 // A one-shot publisher also serves the announced blob briefly so reachable peers can pull it.
@@ -354,13 +565,16 @@ pub(crate) async fn serve_announcement(mesh: &mut Mesh, network: &NetworkConfig)
             _ = time::sleep_until(deadline) => return,
             Some(peer) = mesh.discovery.next() => {
                 add_peer(mesh, peer.clone());
-                let _ = mesh.doc.start_sync(vec![peer]).await;
+                let _ = sync_peer(mesh, peer).await;
             }
         }
     }
 }
 
 pub(crate) async fn close(mesh: Mesh) -> Result<()> {
+    mesh.shutdown.cancel();
+    mesh.gossip_task.abort();
+    #[cfg(not(target_arch = "wasm32"))]
     if let Some(task) = mesh.probe_task {
         task.abort();
     }
@@ -373,6 +587,7 @@ pub(crate) async fn load_peers(mesh: &mut Mesh, bootstrap: &[EndpointAddr]) -> P
         add_peer(mesh, peer.clone());
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     for peer in probe_peers(&mesh.probe_peers, &mesh.vault_id).await {
         add_peer(mesh, peer);
     }
@@ -397,6 +612,7 @@ pub(crate) async fn reconnect_if_due(peers: &mut Peers, mesh: &mut Mesh) -> Resu
     peers.delay = (peers.delay * 2).min(Duration::from_secs(60));
     peers.next_attempt = Instant::now() + peers.delay;
 
+    #[cfg(not(target_arch = "wasm32"))]
     if mesh.peers.is_empty() && !mesh.probe_peers.is_empty() {
         for peer in probe_peers(&mesh.probe_peers, &mesh.vault_id).await {
             add_peer(mesh, peer);
@@ -408,6 +624,201 @@ pub(crate) async fn reconnect_if_due(peers: &mut Peers, mesh: &mut Mesh) -> Resu
 }
 
 // support
+fn spawn_selection_exchange(mesh: &Mesh, peer: EndpointAddr) {
+    let peer_id = peer.id;
+    if !mesh.in_flight.lock().unwrap().insert(peer_id) {
+        return;
+    }
+
+    let endpoint = mesh.router.endpoint().clone();
+    let protocol = sync_protocol(&mesh.vault_id);
+    let selection = mesh.selection.clone();
+    let sync_key = mesh.sync_key;
+    let events = mesh.events_sender.clone();
+    let in_flight = mesh.in_flight.clone();
+    let sync_timeout = mesh.sync_timeout;
+    let shutdown = mesh.shutdown.clone();
+
+    task::spawn(async move {
+        let exchange =
+            exchange_selection(&endpoint, peer, &protocol, &selection, &sync_key, &events);
+        let outcome = tokio::select! {
+            _ = shutdown.cancelled() => {
+                in_flight.lock().unwrap().remove(&peer_id);
+                return;
+            }
+            result = time::timeout(sync_timeout, exchange) => match result {
+                Ok(inner) => inner,
+                Err(_) => Err(anyhow::anyhow!("peer sync timed out")),
+            },
+        };
+
+        in_flight.lock().unwrap().remove(&peer_id);
+
+        let result = outcome.map_err(|error| error.to_string());
+        let _ = events.send(MeshEvent::Synced {
+            peer: peer_id,
+            result,
+        });
+    });
+}
+
+async fn exchange_selection(
+    endpoint: &Endpoint,
+    peer: EndpointAddr,
+    protocol: &str,
+    selection: &Arc<StdMutex<Option<Selection>>>,
+    sync_key: &[u8; 32],
+    events: &mpsc::UnboundedSender<MeshEvent>,
+) -> Result<()> {
+    let peer_id = peer.id;
+    let connection = endpoint.connect(peer, protocol.as_bytes()).await?;
+    let (mut send, mut recv) = connection.open_bi().await?;
+
+    let current = *selection.lock().unwrap();
+    write_selection(&mut send, current, sync_key).await?;
+    let _ = send.finish();
+
+    let incoming = read_selection(&mut recv, sync_key).await?;
+    if let Some(incoming) = incoming {
+        merge_selection(selection, incoming, events, Some(peer_id));
+    }
+
+    connection.close(0u32.into(), b"done");
+
+    Ok(())
+}
+
+fn spawn_gossip_listener(
+    mut receiver: GossipReceiver,
+    selection: Arc<StdMutex<Option<Selection>>>,
+    sync_key: [u8; 32],
+    events: mpsc::UnboundedSender<MeshEvent>,
+) -> JoinHandle<()> {
+    task::spawn(async move {
+        while let Some(event) = receiver.next().await {
+            match event {
+                Ok(GossipEvent::Received(message)) => {
+                    let Some(incoming) = decode_selection(&message.content, &sync_key) else {
+                        continue;
+                    };
+
+                    merge_selection(&selection, incoming, &events, Some(message.delivered_from));
+                }
+                Ok(GossipEvent::NeighborUp(peer)) => {
+                    let _ = events.send(MeshEvent::NeighborUp(peer));
+                }
+                _ => continue,
+            }
+        }
+    })
+}
+
+fn select_local(state: &Arc<StdMutex<Option<Selection>>>, hash: Hash) -> Selection {
+    let now = now_nanos();
+
+    let mut current = state.lock().unwrap();
+    let previous = current.map(|entry| entry.timestamp).unwrap_or(0);
+    let timestamp = now.max(previous.saturating_add(1));
+    let next = Selection { timestamp, hash };
+    *current = Some(next);
+
+    next
+}
+
+fn merge_selection(
+    state: &Arc<StdMutex<Option<Selection>>>,
+    incoming: Selection,
+    events: &mpsc::UnboundedSender<MeshEvent>,
+    from: Option<EndpointId>,
+) {
+    let max_allowed = now_nanos().saturating_add(MAX_FUTURE_SKEW.as_nanos() as u64);
+    if incoming.timestamp > max_allowed {
+        return;
+    }
+
+    let mut current = state.lock().unwrap();
+    let should_replace = match *current {
+        None => true,
+        Some(existing) => is_newer(incoming, existing),
+    };
+    if !should_replace {
+        return;
+    }
+
+    *current = Some(incoming);
+    drop(current);
+
+    let _ = events.send(MeshEvent::Updated { from });
+}
+
+fn now_nanos() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .expect("system clock before UNIX_EPOCH")
+        .as_nanos() as u64
+}
+
+fn is_newer(incoming: Selection, existing: Selection) -> bool {
+    if incoming.timestamp != existing.timestamp {
+        return incoming.timestamp > existing.timestamp;
+    }
+
+    incoming.hash.as_bytes() > existing.hash.as_bytes()
+}
+
+fn encode_selection(selection: Selection, sync_key: &[u8; 32]) -> [u8; SELECTION_FRAME_BYTES] {
+    let mut frame = [0u8; SELECTION_FRAME_BYTES];
+    frame[..8].copy_from_slice(&selection.timestamp.to_be_bytes());
+    frame[8..SELECTION_BODY_BYTES].copy_from_slice(selection.hash.as_bytes());
+    let mac = blake3::keyed_hash(sync_key, &frame[..SELECTION_BODY_BYTES]);
+    frame[SELECTION_BODY_BYTES..].copy_from_slice(mac.as_bytes());
+    frame
+}
+
+fn decode_selection(bytes: &[u8], sync_key: &[u8; 32]) -> Option<Selection> {
+    if bytes.len() != SELECTION_FRAME_BYTES {
+        return None;
+    }
+
+    let expected = blake3::keyed_hash(sync_key, &bytes[..SELECTION_BODY_BYTES]);
+    let provided = blake3::Hash::from_bytes(bytes[SELECTION_BODY_BYTES..].try_into().unwrap());
+    if expected != provided {
+        return None;
+    }
+
+    let timestamp = u64::from_be_bytes(bytes[..8].try_into().unwrap());
+    let hash_bytes: [u8; 32] = bytes[8..SELECTION_BODY_BYTES].try_into().unwrap();
+    let hash = Hash::from_bytes(hash_bytes);
+
+    Some(Selection { timestamp, hash })
+}
+
+async fn write_selection(
+    stream: &mut SendStream,
+    selection: Option<Selection>,
+    sync_key: &[u8; 32],
+) -> Result<()> {
+    if let Some(selection) = selection {
+        let frame = encode_selection(selection, sync_key);
+        stream.write_all(&frame).await?;
+    }
+
+    Ok(())
+}
+
+async fn read_selection(stream: &mut RecvStream, sync_key: &[u8; 32]) -> Result<Option<Selection>> {
+    let bytes = stream.read_to_end(SELECTION_FRAME_BYTES).await?;
+    if bytes.is_empty() {
+        return Ok(None);
+    }
+
+    let selection = decode_selection(&bytes, sync_key)
+        .ok_or_else(|| anyhow::anyhow!("invalid or unauthenticated sync selection"))?;
+
+    Ok(Some(selection))
+}
+
 async fn remote_address(endpoint: &Endpoint, id: EndpointId) -> EndpointAddr {
     let Some(info) = endpoint.remote_info(id).await else {
         return EndpointAddr::new(id);
@@ -416,6 +827,7 @@ async fn remote_address(endpoint: &Endpoint, id: EndpointId) -> EndpointAddr {
     EndpointAddr::from_parts(id, addresses)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 async fn bind_endpoint(
     key: SecretKey,
     config: &NetworkConfig,
@@ -440,6 +852,27 @@ async fn bind_endpoint(
     Ok(endpoint)
 }
 
+#[cfg(target_arch = "wasm32")]
+async fn bind_endpoint(
+    key: SecretKey,
+    config: &NetworkConfig,
+    lookup: &MemoryLookup,
+) -> Result<Endpoint> {
+    ensure!(
+        !matches!(config.relay, RelayMode::Disabled),
+        "browser endpoints require an iroh relay"
+    );
+
+    let endpoint = Endpoint::builder(presets::N0)
+        .secret_key(key)
+        .relay_mode(config.relay.clone())
+        .address_lookup(lookup.clone())
+        .bind()
+        .await?;
+    Ok(endpoint)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 async fn discover_lan_peers(
     endpoint: &Endpoint,
     enabled: bool,
@@ -462,6 +895,15 @@ async fn discover_lan_peers(
     Ok(Box::pin(stream))
 }
 
+#[cfg(target_arch = "wasm32")]
+async fn discover_lan_peers(
+    _endpoint: &Endpoint,
+    _enabled: bool,
+) -> Result<Pin<Box<dyn Stream<Item = EndpointAddr>>>> {
+    Ok(Box::pin(n0_future::stream::pending()))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 async fn start_probe_responder(
     endpoint: &Endpoint,
     vault_id: &str,
@@ -483,7 +925,7 @@ async fn start_probe_responder(
     response.extend_from_slice(endpoint.id().as_bytes());
     response.extend_from_slice(&iroh_port.to_be_bytes());
 
-    let task = tokio::spawn(async move {
+    let task = task::spawn(async move {
         let mut buf = [0u8; 128];
         while let Ok((len, sender)) = socket.recv_from(&mut buf).await {
             if &buf[..len] == expected.as_slice() {
@@ -495,6 +937,7 @@ async fn start_probe_responder(
     Some(task)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 async fn bind_probe_socket(config: &NetworkConfig) -> Option<UdpSocket> {
     if let Some(bound) = config.bind.first() {
         return UdpSocket::bind(SocketAddr::new(bound.ip(), config.probe_port))
@@ -511,6 +954,7 @@ async fn bind_probe_socket(config: &NetworkConfig) -> Option<UdpSocket> {
         .ok()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 async fn probe_peers(targets: &[SocketAddr], vault_id: &str) -> Vec<EndpointAddr> {
     if targets.is_empty() {
         return Vec::new();
@@ -557,6 +1001,7 @@ async fn probe_peers(targets: &[SocketAddr], vault_id: &str) -> Vec<EndpointAddr
     discovered
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 async fn recv_optional(
     socket: Option<&UdpSocket>,
     buf: &mut [u8],
@@ -567,6 +1012,7 @@ async fn recv_optional(
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn parse_probe_response(packet: &[u8], sender: SocketAddr) -> Option<EndpointAddr> {
     let payload = packet.strip_prefix(PROBE_RESPONSE_PREFIX)?;
     if payload.len() != 34 {

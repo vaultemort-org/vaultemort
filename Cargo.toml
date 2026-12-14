@@ -17,24 +17,32 @@ anyhow = "1"
 base64 = "0.22"
 bech32 = "0.12"
 blake3 = "1"
-clap = { version = "4", features = ["derive", "env"] }
 ed25519-dalek = "3"
 hex = "0.4"
-iroh = "1"
 iroh-blobs = { version = "0.103", default-features = false }
-iroh-docs = { version = "0.101", default-features = false }
-iroh-gossip = "0.101"
-iroh-mdns-address-lookup = "0.6"
+iroh-gossip = { version = "0.101", default-features = false, features = ["net"] }
 n0-future = "0.3"
-nix = { version = "0.31", features = ["signal", "process", "fs"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tempfile = "3"
 thiserror = "2"
-tokio = { version = "1", features = ["macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-util = "0.7"
-url = "2"
 zeroize = "1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+clap = { version = "4", features = ["derive", "env"] }
+iroh = "1"
+iroh-mdns-address-lookup = "0.6"
+nix = { version = "0.31", features = ["signal", "process", "fs"] }
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+url = "2"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# Enable browser CSPRNG backends for transitive crypto crates (age, ed25519-dalek, iroh).
+getrandom_02 = { package = "getrandom", version = "0.2", features = ["js"] }
+getrandom_04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
+iroh = { version = "1", default-features = false, features = ["tls-ring"] }
+tokio = { version = "1", features = ["macros", "sync"] }
 
 [[test]]
 name = "cli"

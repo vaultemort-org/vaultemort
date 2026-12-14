@@ -66,7 +66,7 @@ pub(super) async fn check_selected(
     }
 
     let Some(bytes) = net::content(mesh, hash).await else {
-        recover_missing_blob(tracker, mesh, hash, report);
+        recover_missing_blob(tracker, mesh, hash);
         return Ok(None);
     };
 
@@ -76,18 +76,7 @@ pub(super) async fn check_selected(
 }
 
 // support
-fn recover_missing_blob(
-    tracker: &mut PublicationTracker,
-    mesh: &Mesh,
-    hash: Hash,
-    report: impl Fn(String),
-) {
-    while let Some(result) = tracker.recovery.try_join_next() {
-        if let Ok(Err(error)) = result {
-            report(format!("blob recovery: {error}"));
-        }
-    }
-
+fn recover_missing_blob(tracker: &mut PublicationTracker, mesh: &Mesh, hash: Hash) {
     if tracker.downloading != Some(hash) {
         tracker.recovery.abort_all();
     }

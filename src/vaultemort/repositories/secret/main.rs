@@ -68,6 +68,7 @@ pub(crate) fn delete(vault: &mut Vault, path: &str) {
     vault.content.secrets.remove(path);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) async fn changed_environment(
     storage: &Storage,
     member: &Member,

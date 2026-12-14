@@ -1,25 +1,36 @@
+#[cfg(not(target_arch = "wasm32"))]
 mod file;
 
 use crate::utils::error::StorageError;
-use anyhow::{Result, anyhow, ensure};
+use anyhow::{Result, ensure};
 use iroh_blobs::Hash;
+use n0_future::time::{Instant, sleep};
+use std::{
+    sync::{Arc, Weak},
+    time::Duration,
+};
+use tokio::sync::{Mutex, OwnedMutexGuard};
+
+#[cfg(not(target_arch = "wasm32"))]
+use anyhow::anyhow;
+#[cfg(not(target_arch = "wasm32"))]
 use nix::libc;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use nix::{
     errno::Errno,
     fcntl::{FcntlArg, fcntl},
 };
+#[cfg(not(target_arch = "wasm32"))]
 use std::{
     fs::{DirBuilder, File, OpenOptions},
     io::{self, Read, Write},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
-    sync::{Arc, Weak},
     thread,
-    time::{Duration, Instant},
 };
+#[cfg(not(target_arch = "wasm32"))]
 use tempfile::NamedTempFile;
-use tokio::sync::{Mutex, OwnedMutexGuard};
+#[cfg(not(target_arch = "wasm32"))]
 use url::Url;
 
 const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
@@ -27,11 +38,13 @@ const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
 /// Clones share a replica. Each call to `Storage::memory()` starts empty.
 #[derive(Clone)]
 pub enum Storage {
+    #[cfg(not(target_arch = "wasm32"))]
     File(PathBuf),
     Memory(MemoryStorage),
 }
 
 impl Storage {
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn from_uri(uri: &str) -> Result<Self> {
         if uri == "memory://" {
             return Ok(Self::memory());
@@ -41,6 +54,7 @@ impl Storage {
         Ok(Self::file(path))
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn file(path: impl Into<PathBuf>) -> Self {
         Self::File(path.into())
     }
@@ -75,6 +89,7 @@ pub(crate) struct Claim {
 pub(crate) async fn read(storage: &Storage) -> Result<Snapshot> {
     let bytes = with_lock(storage, |replica| {
         let bytes = match replica {
+            #[cfg(not(target_arch = "wasm32"))]
             Replica::File(file) => file.bytes.take(),
             Replica::Memory(state) => state.bytes.clone(),
         };
@@ -136,6 +151,7 @@ pub(crate) fn requires_confirmation(storage: &Storage) -> bool {
 
 pub(crate) async fn has_state(storage: &Storage) -> Result<bool> {
     match storage {
+        #[cfg(not(target_arch = "wasm32"))]
         Storage::File(path) => file::has_state(path),
         Storage::Memory(memory) => {
             let exists = memory.state.lock().await.bytes.is_some();
@@ -153,10 +169,12 @@ struct MemoryState {
 }
 
 enum Replica {
+    #[cfg(not(target_arch = "wasm32"))]
     File(FileReplica),
     Memory(OwnedMutexGuard<MemoryState>),
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct FileReplica {
     path: PathBuf,
     bytes: Option<Vec<u8>>,
@@ -164,8 +182,13 @@ struct FileReplica {
 }
 
 enum Lease {
-    File { _lock: File },
-    Memory { _lock: Arc<()> },
+    #[cfg(not(target_arch = "wasm32"))]
+    File {
+        _lock: File,
+    },
+    Memory {
+        _lock: Arc<()>,
+    },
 }
 
 async fn with_lock<T: Send + 'static>(
@@ -173,6 +196,7 @@ async fn with_lock<T: Send + 'static>(
     action: impl FnOnce(&mut Replica) -> Result<T> + Send + 'static,
 ) -> Result<T> {
     match storage {
+        #[cfg(not(target_arch = "wasm32"))]
         Storage::File(path) => {
             let path = path.clone();
             let result = tokio::task::spawn_blocking(move || {
@@ -194,6 +218,7 @@ async fn with_lock<T: Send + 'static>(
 
 fn try_lease(replica: &mut Replica, role: Role) -> Result<Option<Lease>> {
     match replica {
+        #[cfg(not(target_arch = "wasm32"))]
         Replica::File(file) => file::try_lease(&file.path, role),
         Replica::Memory(state) => {
             let slot = match role {
@@ -229,12 +254,13 @@ async fn wait_for_broadcast(storage: &Storage) -> Result<()> {
             started.elapsed() < LOCK_TIMEOUT,
             StorageError::BroadcastRunning
         );
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        sleep(Duration::from_millis(50)).await;
     }
 }
 
 fn activate(replica: &mut Replica, bytes: Vec<u8>) -> Result<()> {
     match replica {
+        #[cfg(not(target_arch = "wasm32"))]
         Replica::File(file) => file::replace(&file.path, &bytes)?,
         Replica::Memory(state) => state.bytes = Some(bytes),
     }
@@ -244,6 +270,7 @@ fn activate(replica: &mut Replica, bytes: Vec<u8>) -> Result<()> {
 
 fn current_revision(replica: &Replica) -> Option<Hash> {
     let bytes = match replica {
+        #[cfg(not(target_arch = "wasm32"))]
         Replica::File(file) => file.bytes.as_deref(),
         Replica::Memory(state) => state.bytes.as_deref(),
     };
