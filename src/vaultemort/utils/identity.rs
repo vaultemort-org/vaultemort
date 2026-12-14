@@ -1,6 +1,7 @@
 use anyhow::{Result, anyhow, ensure};
+use ed25519_dalek::SigningKey;
 use iroh::{EndpointId, SecretKey, Signature};
-use iroh_docs::{Author, NamespaceSecret};
+use iroh_gossip::TopicId;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use zeroize::{Zeroize, ZeroizeOnDrop};
@@ -57,23 +58,25 @@ pub(crate) fn topic_hex(topic: &MeshTopic) -> String {
     hex::encode(topic.0)
 }
 
-pub(crate) fn topic_namespace(topic: &MeshTopic) -> NamespaceSecret {
-    let derived = blake3::derive_key("vaultemort-namespace-v1", &topic.0);
-    NamespaceSecret::from_bytes(&derived)
+pub(crate) fn gossip_topic_id(topic: &MeshTopic) -> TopicId {
+    let derived = blake3::derive_key("vaultemort-gossip-v1", &topic.0);
+    TopicId::from_bytes(derived)
 }
 
-pub(crate) fn topic_author(topic: &MeshTopic) -> Author {
-    let derived = blake3::derive_key("vaultemort-author-v1", &topic.0);
-    Author::from_bytes(&derived)
+pub(crate) fn topic_sync_key(topic: &MeshTopic) -> [u8; 32] {
+    blake3::derive_key("vaultemort-sync-mac-v1", &topic.0)
 }
 
 pub(crate) fn topic_vault_id(topic: &MeshTopic) -> String {
-    let namespace = topic_namespace(topic);
-    let author = topic_author(topic);
+    // Keep legacy iroh-docs namespace/author derivation strings so existing vault IDs stay stable.
+    let namespace_seed = blake3::derive_key("vaultemort-namespace-v1", &topic.0);
+    let author_seed = blake3::derive_key("vaultemort-author-v1", &topic.0);
+    let namespace_id = SigningKey::from_bytes(&namespace_seed).verifying_key();
+    let author_id = SigningKey::from_bytes(&author_seed).verifying_key();
 
     let mut hasher = blake3::Hasher::new();
-    hasher.update(namespace.id().as_bytes());
-    hasher.update(author.id().as_bytes());
+    hasher.update(namespace_id.as_bytes());
+    hasher.update(author_id.as_bytes());
 
     hasher.finalize().to_hex().to_string()
 }
@@ -146,7 +149,7 @@ pub(crate) fn is_root(member: &Member) -> bool {
     id(member) == member.root
 }
 
-pub(crate) fn vault_id(member: &Member) -> String {
+pub fn vault_id(member: &Member) -> String {
     topic_vault_id(&member.topic)
 }
 
@@ -166,7 +169,11 @@ pub fn token(member: &Member) -> String {
     parts.join(".")
 }
 
-pub(crate) fn sign(key: &SecretKey, payload: &[u8]) -> SignatureRecord {
+pub fn sign_for_member(member: &Member, payload: &[u8]) -> SignatureRecord {
+    sign(&member.secret_key, payload)
+}
+
+pub fn sign(key: &SecretKey, payload: &[u8]) -> SignatureRecord {
     let signature = key.sign(payload);
     SignatureRecord {
         signer: key.public(),
@@ -174,7 +181,7 @@ pub(crate) fn sign(key: &SecretKey, payload: &[u8]) -> SignatureRecord {
     }
 }
 
-pub(crate) fn verify_signature(record: &SignatureRecord, payload: &[u8]) -> Result<()> {
+pub fn verify_signature(record: &SignatureRecord, payload: &[u8]) -> Result<()> {
     ensure!(
         is_lowercase_hex(&record.signature, Signature::LENGTH * 2),
         "invalid signature encoding"
@@ -191,7 +198,7 @@ pub(crate) fn verify_signature(record: &SignatureRecord, payload: &[u8]) -> Resu
     Ok(())
 }
 
-pub(crate) fn parse_id(value: &str) -> Result<EndpointId> {
+pub fn parse_id(value: &str) -> Result<EndpointId> {
     let bytes = decode_hex_32(value).ok_or_else(|| anyhow!("invalid node ID"))?;
     let id = EndpointId::from_bytes(&bytes).map_err(|_| anyhow!("invalid node ID"))?;
     Ok(id)

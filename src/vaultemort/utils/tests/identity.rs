@@ -77,7 +77,7 @@ fn debug_formatting_never_exposes_private_keys_or_topics() {
 }
 
 #[test]
-fn mesh_topic_derives_distinct_deterministic_namespace_and_author() {
+fn mesh_topic_derives_deterministic_vault_and_gossip_ids() {
     let topic = identity::generate_topic();
     let parsed = identity::parse_topic(&identity::topic_hex(&topic)).unwrap();
 
@@ -86,16 +86,12 @@ fn mesh_topic_derives_distinct_deterministic_namespace_and_author() {
         identity::topic_vault_id(&topic)
     );
     assert_eq!(
-        identity::topic_namespace(&parsed).id(),
-        identity::topic_namespace(&topic).id()
-    );
-    assert_eq!(
-        identity::topic_author(&parsed).id(),
-        identity::topic_author(&topic).id()
+        identity::gossip_topic_id(&parsed),
+        identity::gossip_topic_id(&topic)
     );
     assert_ne!(
-        identity::topic_namespace(&parsed).id().as_bytes(),
-        identity::topic_author(&parsed).id().as_bytes()
+        identity::gossip_topic_id(&identity::generate_topic()),
+        identity::gossip_topic_id(&topic)
     );
     assert_ne!(
         identity::topic_vault_id(&identity::generate_topic()),

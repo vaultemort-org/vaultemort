@@ -28,16 +28,17 @@ mod tests {
     use super::*;
     use crate::test_support::*;
     use crate::{
-        MeshTopic, SignedVault, repositories::vault::accept_publication,
-        usecases::publish_vault::Operation, utils::identity,
+        SignedVault,
+        repositories::vault::accept_publication,
+        usecases::publish_vault::Operation,
+        utils::{
+            identity,
+            mesh::{MeshEvent, TestPeer},
+        },
     };
     use anyhow::Context;
-    use iroh::{Endpoint, endpoint::presets, protocol::Router};
-    use iroh_blobs::{ALPN as BLOBS_ALPN, BlobsProtocol, Hash, store::mem::MemStore};
-    use iroh_docs::engine::LiveEvent;
-    use iroh_docs::{ALPN as DOCS_ALPN, AuthorId, Capability, api::Doc, protocol::Docs};
-    use iroh_gossip::{ALPN as GOSSIP_ALPN, net::Gossip};
-    use n0_future::StreamExt;
+    use iroh::EndpointAddr;
+    use iroh_blobs::Hash;
     use serde_json::from_slice;
     use std::{fs, net::UdpSocket, path::Path, sync::Arc};
     use tempfile::tempdir;

@@ -87,6 +87,7 @@ pub(crate) async fn sync_once(
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) async fn synchronize(
     storage: &Storage,
     agent: &Arc<Agent>,
@@ -142,6 +143,7 @@ async fn is_empty_memory(storage: &Storage) -> Result<bool> {
     Ok(empty)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 async fn network_session(
     storage: Storage,
     agent: Arc<Agent>,
@@ -173,6 +175,17 @@ async fn network_session(
     }
 
     check.await?
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn network_session(
+    storage: Storage,
+    agent: Arc<Agent>,
+    shutdown: CancellationToken,
+    verified: watch::Sender<bool>,
+    report: Reporter<'_>,
+) -> Result<()> {
+    connect_sync_and_disconnect(&storage, &agent, &shutdown, &verified, report).await
 }
 
 async fn connect_sync_and_disconnect(
@@ -246,7 +259,6 @@ pub(super) async fn watch_document(
     tokio::pin!(startup);
     let live_memory = agent.needs_initial_sync && matches!(agent.schedule, Schedule::Live);
 
-    let mut events = mesh.doc.subscribe().await?;
     let bootstrap = net::bootstrap_peers(&agent.network, agent.member.root, &agent.member.peers);
     let mut peers = net::load_peers(mesh, &bootstrap).await;
 
@@ -258,8 +270,8 @@ pub(super) async fn watch_document(
     }
 
     let mut tracker = PublicationTracker::default();
-    let mut tick = time::interval(Duration::from_millis(500));
-    tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
+    let tick = time::sleep(Duration::from_millis(500));
+    tokio::pin!(tick);
 
     let mut inspected_peer_selection = false;
     let mut synced_with_peer = false;
@@ -282,47 +294,60 @@ pub(super) async fn watch_document(
                     Err(error) => report(AgentEvent::Retry(format!("confirmation from {peer}: {error:#}"))),
                 }
             }
-            event = events.next() => {
+            Some(result) = tracker.recovery.join_next(), if !tracker.recovery.is_empty() => {
+                if let Ok(Err(error)) = result {
+                    report(AgentEvent::Retry(format!("blob recovery: {error}")));
+                    continue;
+                }
+            }
+            event = mesh.events.recv() => {
                 let Some(event) = event else {
-                    bail!("iroh document subscription closed");
+                    bail!("mesh event channel closed");
                 };
-                match event? {
-                    LiveEvent::SyncFinished(sync) => {
+                match event {
+                    MeshEvent::Synced { peer, result } => {
                         if let Schedule::Confirm(hash) = agent.schedule {
-                            request_confirmation(mesh, sync.peer, hash, &mut pending, &mut peer_confirmations);
+                            request_confirmation(mesh, peer, hash, &mut pending, &mut peer_confirmations);
                         }
 
-                        if let Err(error) = sync.result {
-                            let message = format!("unable to synchronize with {}: {error}", sync.peer);
+                        if let Err(error) = result {
+                            let message = format!("unable to synchronize with {peer}: {error}");
                             report(AgentEvent::Retry(message));
                             if !matches!(agent.schedule, Schedule::Once) {
                                 continue;
                             }
 
                             // Try confirmation in this iteration, even for deadlines shorter than a tick.
-                            failed_peers.insert(sync.peer);
+                            failed_peers.insert(peer);
                         } else {
-                            report(AgentEvent::Synced(sync.peer));
+                            report(AgentEvent::Synced(peer));
                             inspected_peer_selection = true;
-                            net::remember_peer(mesh, sync.peer).await;
+                            net::remember_peer(mesh, peer).await;
                             let published =
                                 publish_newer_local_vault(storage, &agent.member, mesh).await?;
                             synced_with_peer = !published;
                             last_verified_hash = None;
                         }
                     }
-                    LiveEvent::ContentReady { .. }
-                    | LiveEvent::InsertRemote { .. }
-                    | LiveEvent::PendingContentReady => (),
-                    _ => continue,
+                    MeshEvent::Updated { from } => {
+                        if let Some(peer) = from {
+                            net::remember_peer(mesh, peer).await;
+                        }
+                    }
+                    MeshEvent::NeighborUp(peer) => {
+                        net::remember_peer(mesh, peer).await;
+                        net::sync_peer(mesh, EndpointAddr::new(peer)).await?;
+                        continue;
+                    }
                 }
             }
             Some(peer) = mesh.discovery.next() => {
                 net::add_peer(mesh, peer.clone());
-                mesh.doc.start_sync(vec![peer]).await?;
+                net::sync_peer(mesh, peer).await?;
                 continue;
             }
-            _ = tick.tick() => {
+            _ = &mut tick => {
+                tick.as_mut().reset(time::Instant::now() + Duration::from_millis(500));
                 net::reconnect_if_due(&mut peers, mesh).await?;
 
                 let isolated = mesh.peers.is_empty() && !agent.network.mdns;

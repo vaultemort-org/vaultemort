@@ -8,7 +8,7 @@ use crate::{
     utils::{
         error::Rejection,
         identity,
-        mesh::{self as net, Mesh},
+        mesh::{self as net, Mesh, MeshEvent},
         storage::{self, Role},
         vault as vault_utils,
     },
@@ -16,21 +16,18 @@ use crate::{
 use anyhow::{Result, anyhow, bail, ensure};
 use iroh::{EndpointAddr, EndpointId};
 use iroh_blobs::Hash;
-use iroh_docs::engine::LiveEvent;
-use n0_future::StreamExt;
+use n0_future::{StreamExt, task::JoinSet, time};
 use std::{collections::HashSet, sync::Arc, time::Duration};
 use sync::{check_selected, publish_newer_local_vault};
-use tokio::{
-    sync::{mpsc, watch},
-    task::JoinSet,
-    time,
-};
+#[cfg(not(target_arch = "wasm32"))]
+use tokio::sync::mpsc;
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 pub use crate::utils::{error::SyncError, mesh::NetworkConfig};
-pub(crate) use agent::{
-    check_sync_timeout, open_agent, refresh, sync_if_empty, sync_once, synchronize,
-};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use agent::synchronize;
+pub(crate) use agent::{check_sync_timeout, open_agent, refresh, sync_if_empty, sync_once};
 pub(super) use broadcast::broadcast;
 
 #[derive(Clone)]
@@ -58,7 +55,9 @@ impl Default for SyncOptions {
 
 #[derive(Clone, Copy)]
 pub(crate) enum Schedule {
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Live,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Interval(Option<Duration>),
     Once,
     Confirm(Hash),

@@ -15,28 +15,21 @@ mod when_restarting_with_a_missing_blob {
             ..writer
         };
 
-        let (router, doc, blobs) = serve_topic(&owner.topic).await?;
-        doc.set_hash(
-            identity::topic_author(&owner.topic).id(),
-            b"vault".as_slice(),
-            Hash::new(&bytes),
-            bytes.len() as u64,
-        )
-        .await?;
-        doc.start_sync(vec![]).await?;
+        let peer = TestPeer::start(&owner.topic).await?;
+        peer.select_hash(Hash::new(&bytes));
 
         let first_stop = CancellationToken::new();
         let _cancel_first = first_stop.clone().drop_guard();
-        let first = start_with_missing_blob(&reader, &first_stop, &router).await?;
+        let first = start_with_missing_blob(&reader, &first_stop, peer.addr()).await?;
         let active = reader.vault_file.clone();
         assert!(!active.exists());
         first_stop.cancel();
         assert_eq!(first.await??, 0);
 
-        let _blob = blobs.add_slice(&bytes).await?;
+        peer.add_blob(&bytes).await?;
         let second_stop = CancellationToken::new();
         let _cancel_second = second_stop.clone().drop_guard();
-        let second = start_replica(&reader, &second_stop, &router);
+        let second = start_replica(&reader, &second_stop, peer.addr());
 
         timeout(Duration::from_secs(30), async {
             while !active.exists() {
@@ -48,7 +41,7 @@ mod when_restarting_with_a_missing_blob {
         assert_eq!(fs::read(active)?, bytes);
         second_stop.cancel();
         assert_eq!(second.await??, 0);
-        router.shutdown().await?;
+        peer.shutdown().await?;
         Ok(())
     }
 }
@@ -86,17 +79,10 @@ mod when_a_publisher_returns {
         let extra_admin = new_signer(&owner).id;
         enroll(&owner, &extra_admin).await;
         let newer = fs::read(file)?;
-        let (router, doc, _blobs) = serve_topic(&member.topic).await?;
-        let selected = doc
-            .set_bytes(
-                identity::topic_author(&member.topic).id(),
-                b"vault".as_slice(),
-                newer.clone(),
-            )
-            .await?;
-        doc.start_sync(vec![]).await?;
+        let peer = TestPeer::start(&member.topic).await?;
+        let selected = peer.publish_bytes(newer.clone()).await?;
         let stop = CancellationToken::new();
-        let agent = start_replica(&offline, &stop, &router);
+        let agent = start_replica(&offline, &stop, peer.addr());
         timeout(Duration::from_secs(15), async {
             while fs::read(&offline.vault_file).ok().as_ref() != Some(&newer) {
                 sleep(Duration::from_millis(40)).await;
@@ -105,14 +91,8 @@ mod when_a_publisher_returns {
         .await?;
         stop.cancel();
         assert!(matches!(agent.await?, Ok(0)));
-        assert_eq!(
-            doc.get_exact(identity::topic_author(&member.topic).id(), b"vault", false)
-                .await?
-                .unwrap()
-                .content_hash(),
-            selected
-        );
-        router.shutdown().await?;
+        assert_eq!(peer.selected_hash(), Some(selected));
+        peer.shutdown().await?;
         Ok(())
     }
 }
@@ -126,39 +106,38 @@ mod when_publishing_without_an_agent {
         let mut writer = root(dir.path());
         publish(&writer, vec![]).await;
         let owner = identity::parse_token(writer.token.as_deref())?;
-        let (router, doc, blobs) = serve_topic(&owner.topic).await?;
-        let mut events = doc.subscribe().await?;
-        doc.start_sync(vec![]).await?;
-        writer.network.peers = vec![router.endpoint().addr()];
+        let mut peer = TestPeer::start(&owner.topic).await?;
+        writer.network.peers = vec![peer.addr()];
+
+        let receive = spawn(async move {
+            let sender = loop {
+                let event = peer
+                    .next_event()
+                    .await
+                    .context("peer event stream closed")?;
+                if let MeshEvent::Updated { from: Some(sender) } = event {
+                    break sender;
+                }
+            };
+
+            let hash = peer.selected_hash().context("missing selected hash")?;
+            let bytes = peer.download_from(hash, sender).await?;
+            peer.shutdown().await?;
+            Ok::<(Hash, Vec<u8>), anyhow::Error>((hash, bytes))
+        });
+
         publish(&writer, vec![]).await;
         let local = fs::read(dir.path().join("vaultemort.json"))?;
         let hash = Hash::new(&local);
 
-        timeout(Duration::from_secs(5), async {
-            loop {
-                let event = events.next().await.context("peer event stream closed")??;
-                if let LiveEvent::InsertRemote { entry, .. } = event {
-                    assert_eq!(
-                        entry.content_hash(),
-                        hash,
-                        "first offer must be the committed revision"
-                    );
-                    break;
-                }
-            }
-
-            loop {
-                if let Ok(bytes) = blobs.get_bytes(hash).await {
-                    assert_eq!(bytes.as_ref(), local);
-                    return Ok::<(), anyhow::Error>(());
-                }
-
-                sleep(Duration::from_millis(25)).await;
-            }
-        })
-        .await
-        .context("peer did not receive the committed entry and blob")??;
-        router.shutdown().await?;
+        let (received_hash, bytes) = timeout(Duration::from_secs(5), receive)
+            .await
+            .context("peer did not receive the committed entry and blob")???;
+        assert_eq!(
+            received_hash, hash,
+            "first offer must be the committed revision"
+        );
+        assert_eq!(bytes, local);
         Ok(())
     }
 }
@@ -171,18 +150,10 @@ mod when_a_peer_is_missing_its_selected_blob {
         let dir = tempdir()?;
         let writer = root(dir.path());
         let owner = identity::parse_token(writer.token.as_deref())?;
-        let author = identity::topic_author(&owner.topic).id();
         let original = publish(&writer, vec![]).await;
         let bytes = fs::read(&writer.vault_file)?;
-        let (router, doc, blobs) = serve_topic(&owner.topic).await?;
-        doc.set_hash(
-            author,
-            b"vault".as_slice(),
-            original.hash,
-            bytes.len() as u64,
-        )
-        .await?;
-        doc.start_sync(vec![]).await?;
+        let peer = TestPeer::start(&owner.topic).await?;
+        peer.select_hash(original.hash);
 
         let edit = publish(
             &writer,
@@ -192,20 +163,16 @@ mod when_a_peer_is_missing_its_selected_blob {
         let stop = CancellationToken::new();
         let _cancel = stop.clone().drop_guard();
 
-        let agent = start_with_missing_blob(&writer, &stop, &router).await?;
+        let agent = start_with_missing_blob(&writer, &stop, peer.addr()).await?;
 
-        let selected = doc
-            .get_exact(author, b"vault", false)
-            .await?
-            .context("missing entry")?;
-        assert_eq!(selected.content_hash(), original.hash);
+        assert_eq!(peer.selected_hash(), Some(original.hash));
 
-        let _blob = blobs.add_slice(&bytes).await?;
-        wait_for_publication(&doc, author, edit.hash).await?;
+        peer.add_blob(&bytes).await?;
+        wait_for_publication(&peer, edit.hash).await?;
 
         stop.cancel();
         assert_eq!(agent.await??, 0);
-        router.shutdown().await?;
+        peer.shutdown().await?;
         Ok(())
     }
 }
@@ -219,11 +186,8 @@ mod when_syncing_at_intervals {
         let writer = root(dir.path());
         publish(&writer, vec![]).await;
         let owner = identity::parse_token(writer.token.as_deref())?;
-        let author = identity::topic_author(&owner.topic).id();
-        let (router, doc, _blobs) = serve_topic(&owner.topic).await?;
-        doc.set_bytes(author, b"vault".as_slice(), fs::read(&writer.vault_file)?)
-            .await?;
-        doc.start_sync(vec![]).await?;
+        let peer = TestPeer::start(&owner.topic).await?;
+        peer.publish_bytes(fs::read(&writer.vault_file)?).await?;
 
         let stop = CancellationToken::new();
         let _cancel = stop.clone().drop_guard();
@@ -233,7 +197,7 @@ mod when_syncing_at_intervals {
             token: writer.token.clone(),
             sync: SyncOptions {
                 network: NetworkConfig {
-                    peers: vec![router.endpoint().addr()],
+                    peers: vec![peer.addr()],
                     ..writer.network.clone()
                 },
                 shutdown: stop.clone(),
@@ -258,21 +222,21 @@ mod when_syncing_at_intervals {
         )
         .await;
 
-        wait_for_publication(&doc, author, publication.hash).await?;
+        wait_for_publication(&peer, publication.hash).await?;
 
         stop.cancel();
         assert_eq!(agent.await??, 0);
-        router.shutdown().await?;
+        peer.shutdown().await?;
         Ok(())
     }
 }
 
 // support
-// Document sync can finish before the agent has tried to download the selected blob.
+// Peer sync can finish before the agent has tried to download the selected blob.
 async fn start_with_missing_blob(
     replica: &TestVault,
     stop: &CancellationToken,
-    router: &Router,
+    peer_addr: EndpointAddr,
 ) -> Result<JoinHandle<UsecaseResult>> {
     let (retry, mut retries) = mpsc::unbounded_channel();
     let mut params = agent_request(replica, stop.clone(), move |event| {
@@ -280,7 +244,7 @@ async fn start_with_missing_blob(
             let _ = retry.send(reason);
         }
     });
-    params.sync.network.peers = vec![router.endpoint().addr()];
+    params.sync.network.peers = vec![peer_addr];
     let agent = spawn(start_agent_usecase(params));
 
     let mut last_retry = None;
@@ -305,11 +269,10 @@ async fn start_with_missing_blob(
     Ok(agent)
 }
 
-async fn wait_for_publication(doc: &Doc, author: AuthorId, hash: Hash) -> Result<()> {
+async fn wait_for_publication(peer: &TestPeer, hash: Hash) -> Result<()> {
     timeout(Duration::from_secs(10), async {
         loop {
-            let entry = doc.get_exact(author, b"vault", false).await?;
-            if entry.is_some_and(|entry| entry.content_hash() == hash) {
+            if peer.selected_hash() == Some(hash) {
                 return Ok::<(), anyhow::Error>(());
             }
 
@@ -321,36 +284,12 @@ async fn wait_for_publication(doc: &Doc, author: AuthorId, hash: Hash) -> Result
     Ok(())
 }
 
-async fn serve_topic(topic: &MeshTopic) -> Result<(Router, Doc, MemStore)> {
-    let endpoint = Endpoint::builder(presets::Minimal)
-        .relay_mode(RelayMode::Disabled)
-        .clear_ip_transports()
-        .bind_addr("127.0.0.1:0")?
-        .bind()
-        .await?;
-    let blobs = MemStore::default();
-    let gossip = Gossip::builder().spawn(endpoint.clone());
-    let docs = Docs::memory()
-        .spawn(endpoint.clone(), (*blobs).clone(), gossip.clone())
-        .await?;
-    docs.author_import(identity::topic_author(topic)).await?;
-    let doc = docs
-        .import_namespace(Capability::Write(identity::topic_namespace(topic)))
-        .await?;
-    let router = Router::builder(endpoint.clone())
-        .accept(BLOBS_ALPN, BlobsProtocol::new(&blobs, None))
-        .accept(GOSSIP_ALPN, gossip)
-        .accept(DOCS_ALPN, docs)
-        .spawn();
-    Ok((router, doc, blobs))
-}
-
 fn start_replica(
     reader: &TestVault,
     stop: &CancellationToken,
-    router: &Router,
+    peer_addr: EndpointAddr,
 ) -> JoinHandle<UsecaseResult> {
     let mut params = agent_request(reader, stop.clone(), |_| {});
-    params.sync.network.peers = vec![router.endpoint().addr()];
+    params.sync.network.peers = vec![peer_addr];
     spawn(start_agent_usecase(params))
 }

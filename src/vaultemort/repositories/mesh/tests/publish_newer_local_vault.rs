@@ -160,7 +160,7 @@ mod when_the_selected_blob_is_missing_locally {
         publish(&root, vec![]).await;
         let local = fs::read(&root.vault_file)?;
         let mesh = open_mesh(&member.topic).await?;
-        let selected = select_without_content(&mesh, &member.topic, &local).await?;
+        let selected = select_without_content(&mesh, &local);
 
         let published = publish_newer_local_vault(&storage, &member, &mesh).await?;
 
@@ -225,7 +225,7 @@ async fn newer_admins_selection(dir: &std::path::Path) -> anyhow::Result<NewerAd
     let selected_bytes = fs::read(&peer.vault_file)?;
 
     let mesh = open_mesh(&member.topic).await?;
-    let selected = select_without_content(&mesh, &member.topic, &selected_bytes).await?;
+    let selected = select_without_content(&mesh, &selected_bytes);
 
     publish(&local, vec![]).await;
     publish(&local, vec![Operation::Set("/KEY".into(), "new".into())]).await;
@@ -253,21 +253,8 @@ async fn open_mesh(topic: &MeshTopic) -> anyhow::Result<Mesh> {
     Ok(mesh)
 }
 
-async fn select_without_content(
-    mesh: &Mesh,
-    topic: &MeshTopic,
-    bytes: &[u8],
-) -> anyhow::Result<Hash> {
+fn select_without_content(mesh: &Mesh, bytes: &[u8]) -> Hash {
     let hash = Hash::new(bytes);
-
-    mesh.doc
-        .set_hash(
-            identity::topic_author(topic).id(),
-            b"vault".as_slice(),
-            hash,
-            bytes.len() as u64,
-        )
-        .await?;
-
-    Ok(hash)
+    net::select_hash(mesh, hash);
+    hash
 }
