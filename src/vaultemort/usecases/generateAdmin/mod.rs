@@ -2,10 +2,9 @@ mod main;
 mod validator;
 
 use crate::{
-    Member,
+    Member, NetworkConfig,
     repositories::{admin, member},
 };
-use iroh::EndpointId;
 use validator::parse_params;
 
 pub use crate::utils::error::{Rejection as ParamError, UsecaseError};

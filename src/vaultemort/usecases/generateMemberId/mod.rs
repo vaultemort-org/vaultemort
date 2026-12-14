@@ -20,7 +20,6 @@ pub use main::generate_member_id_usecase;
 pub use validator::RawParams;
 
 // support
-/// The grant was committed locally; the issued token can still read it.
 #[derive(thiserror::Error)]
 #[error("member grant committed")]
 pub struct RegistrationFailure {
@@ -49,6 +48,7 @@ mod tests {
     use serde_json::from_slice;
     use std::{fs, time::Duration};
     use tempfile::tempdir;
+    use tokio_util::sync::CancellationToken;
 
     mod usecase;
     mod validator;

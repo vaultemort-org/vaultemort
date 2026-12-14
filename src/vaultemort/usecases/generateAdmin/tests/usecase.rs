@@ -9,7 +9,10 @@ fn new_signers_inherit_root_topic_and_peers_or_override_with_explicit_peers() {
 
     let Ok(admin) = generate_admin_usecase(RawParams {
         token: state.token.clone(),
-        peers: vec![seed_a],
+        network: NetworkConfig {
+            peers: vec![iroh::EndpointAddr::new(seed_a)],
+            ..NetworkConfig::default()
+        },
     }) else {
         panic!("expected an admin identity")
     };
@@ -21,7 +24,7 @@ fn new_signers_inherit_root_topic_and_peers_or_override_with_explicit_peers() {
 
     let Ok(inherited) = generate_admin_usecase(RawParams {
         token: Some(identity::token(&admin)),
-        peers: Vec::new(),
+        network: NetworkConfig::default(),
     }) else {
         panic!("expected inherited admin identity")
     };
@@ -29,7 +32,10 @@ fn new_signers_inherit_root_topic_and_peers_or_override_with_explicit_peers() {
 
     let Ok(overridden) = generate_admin_usecase(RawParams {
         token: Some(identity::token(&admin)),
-        peers: vec![seed_b],
+        network: NetworkConfig {
+            peers: vec![iroh::EndpointAddr::new(seed_b)],
+            ..NetworkConfig::default()
+        },
     }) else {
         panic!("expected overridden admin identity")
     };
@@ -39,7 +45,7 @@ fn new_signers_inherit_root_topic_and_peers_or_override_with_explicit_peers() {
     assert!(matches!(
         generate_admin_usecase(RawParams {
             token: state.token.clone(),
-            peers: Vec::new(),
+            network: NetworkConfig::default(),
         }),
         Err(UsecaseError::InvalidParams(ParamError::InvalidToken))
     ));

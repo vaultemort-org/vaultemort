@@ -86,13 +86,16 @@ async fn interrupted_staging_does_not_replace_the_accepted_vault_after_restart()
             & 0o077,
         0
     );
-    // No private endpoint key is written to disk.
     assert!(!private.join("endpoint-key").exists());
     fs::write(&path, b"{}").unwrap();
     assert!(matches!(
         get_secret::get_secret_usecase(get_secret::RawParams {
             directory: state.directory.clone(),
             token: state.token.clone(),
+            network: state.network.clone(),
+            sync: false,
+            shutdown: CancellationToken::new(),
+            report: |_| {},
             path: "/KEY".into()
         })
         .await,

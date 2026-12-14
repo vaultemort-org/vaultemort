@@ -412,3 +412,41 @@ fn get_sync_interrupted_by_a_signal_does_not_read_the_local_snapshot() {
     assert_eq!(output.status.code(), Some(143));
     assert!(output.stdout.is_empty());
 }
+
+#[test]
+fn get_without_sync_waiting_for_the_replica_lock_is_terminated_by_a_signal() {
+    use nix::{
+        sys::signal::{Signal, kill},
+        unistd::Pid,
+    };
+    use std::{fs::File, os::unix::process::ExitStatusExt, thread, time::Duration};
+
+    let dir = tempdir().unwrap();
+    let dir = dir.path();
+    let root = identity(cli(dir, &BTreeMap::new(), &["generate-admin"]));
+    success(cli(
+        dir,
+        &root,
+        &["publish", "--no-confirm", "--set", "/app/KEY", "local"],
+    ));
+    let replica_lock = File::open(dir.join(".vaultemort/replica.lock")).unwrap();
+    replica_lock.lock().unwrap();
+
+    let mut reader = Command::new(env!("CARGO_BIN_EXE_vaultemort"))
+        .envs(&root)
+        .arg("--dir")
+        .arg(dir)
+        .args(["get", "/app/KEY"])
+        .spawn()
+        .unwrap();
+    thread::sleep(Duration::from_millis(500));
+    kill(Pid::from_raw(reader.id() as i32), Signal::SIGTERM).unwrap();
+    thread::sleep(Duration::from_secs(2));
+    let status = reader.try_wait().unwrap();
+    reader.kill().ok();
+
+    assert_eq!(
+        status.and_then(|status| status.signal()),
+        Some(Signal::SIGTERM as i32)
+    );
+}
