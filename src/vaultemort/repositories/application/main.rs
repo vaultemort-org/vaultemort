@@ -1,7 +1,7 @@
 use super::*;
 
 pub(crate) async fn supervise(
-    directory: &Path,
+    storage: &Storage,
     member: &Member,
     app: Application,
     ready: watch::Receiver<bool>,
@@ -12,7 +12,7 @@ pub(crate) async fn supervise(
 
     let outcome = watch_for_changes(
         &mut state,
-        directory,
+        storage,
         member,
         &app,
         ready,
@@ -29,7 +29,7 @@ pub(crate) async fn supervise(
 // support
 async fn watch_for_changes(
     state: &mut ProcessState,
-    directory: &Path,
+    storage: &Storage,
     member: &Member,
     app: &Application,
     ready: watch::Receiver<bool>,
@@ -53,8 +53,7 @@ async fn watch_for_changes(
             continue;
         }
 
-        let change =
-            changed_environment(directory, member, &app.path, state.revision.clone()).await;
+        let change = changed_environment(storage, member, &app.path, state.revision).await;
         let (revision, environment) = match change {
             Ok(Some(change)) => change,
             Ok(None) => continue,
@@ -98,7 +97,7 @@ fn exit_status(state: &mut ProcessState) -> Result<Option<i32>> {
 async fn apply(
     state: &mut ProcessState,
     app: &Application,
-    revision: PathBuf,
+    revision: Hash,
     environment: Environment,
 ) -> Result<()> {
     let environment_changed = state.environment.as_ref() != Some(&environment);

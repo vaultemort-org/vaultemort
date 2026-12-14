@@ -5,8 +5,8 @@ use crate::repositories::{
     member, secret,
     vault::{self, Vault},
 };
+use crate::{Storage, SyncOptions};
 use anyhow::Result;
-use std::path::PathBuf;
 use validator::parse_params;
 
 pub use crate::utils::error::{Rejection as ParamError, UsecaseError};

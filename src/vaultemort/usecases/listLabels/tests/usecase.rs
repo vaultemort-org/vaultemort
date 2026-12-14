@@ -17,7 +17,8 @@ async fn sets_lists_and_removes_encrypted_admin_only_labels() {
     .await;
 
     let labels = list_labels_usecase(RawParams {
-        directory: state.directory.clone(),
+        sync: SyncOptions::default(),
+        storage: Storage::file(&state.vault_file),
         token: state.token.clone(),
     })
     .await
@@ -29,7 +30,8 @@ async fn sets_lists_and_removes_encrypted_admin_only_labels() {
 
     assert!(matches!(
         list_labels_usecase(RawParams {
-            directory: state.directory.clone(),
+            sync: SyncOptions::default(),
+            storage: Storage::file(&state.vault_file),
             token: Some(identity::token(&member)),
         })
         .await,
@@ -42,18 +44,18 @@ async fn sets_lists_and_removes_encrypted_admin_only_labels() {
 
     enroll(&state, &member_id).await;
     let listed = list_labels_usecase(RawParams {
-        directory: state.directory.clone(),
+        sync: SyncOptions::default(),
+        storage: Storage::file(&state.vault_file),
         token: Some(identity::token(&member)),
     })
     .await
     .unwrap();
     assert_eq!(listed, labels);
 
-    use crate::usecases::remove_admin;
     remove_admin::remove_admin_usecase(remove_admin::RawParams {
-        directory: state.directory.clone(),
+        storage: Storage::file(&state.vault_file),
         token: state.token.clone(),
-        network: state.network.clone(),
+        sync: SyncOptions::new(state.network.clone()),
         id: member_id.clone(),
     })
     .await
@@ -65,7 +67,8 @@ async fn sets_lists_and_removes_encrypted_admin_only_labels() {
     publish(&state, vec![Operation::RemoveLabel(member_id.clone())]).await;
 
     let labels = list_labels_usecase(RawParams {
-        directory: state.directory.clone(),
+        sync: SyncOptions::default(),
+        storage: Storage::file(&state.vault_file),
         token: state.token.clone(),
     })
     .await

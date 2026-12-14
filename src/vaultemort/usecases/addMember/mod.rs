@@ -2,16 +2,15 @@ mod main;
 mod validator;
 
 use crate::{
-    NetworkConfig,
+    Storage, SyncOptions,
     repositories::{
         member,
         vault::{self, Vault},
     },
-    utils::{identity, vault as vault_utils},
+    utils::{identity, storage, vault as vault_utils},
 };
 use anyhow::Result;
 use iroh::EndpointId;
-use std::path::PathBuf;
 use validator::parse_params;
 
 pub use crate::repositories::vault::Publication;

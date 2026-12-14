@@ -42,14 +42,8 @@ async fn starts_only_when_ready_and_stops_the_process_group_on_shutdown() {
         shutdown.cancel();
         (started_before_ready, line)
     };
-    let supervisor = supervise(
-        &state.directory,
-        &member,
-        app,
-        ready,
-        shutdown.clone(),
-        None,
-    );
+    let storage = Storage::file(&state.vault_file);
+    let supervisor = supervise(&storage, &member, app, ready, shutdown.clone(), None);
 
     let both = async { tokio::join!(operator, supervisor) };
     let ((started_before_ready, line), status) = timeout(Duration::from_secs(15), both)

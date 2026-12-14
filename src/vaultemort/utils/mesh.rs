@@ -1,7 +1,4 @@
-use crate::{
-    MeshTopic,
-    utils::{identity, storage},
-};
+use crate::{MeshTopic, utils::identity};
 use anyhow::Result;
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey,
@@ -12,7 +9,7 @@ use iroh::{
 use iroh_blobs::{
     BlobsProtocol, Hash,
     api::downloader::{Downloader, Shuffled},
-    store::fs::FsStore,
+    store::mem::MemStore,
 };
 use iroh_docs::{
     AuthorId, Capability,
@@ -26,7 +23,6 @@ use n0_future::{Stream, StreamExt};
 use std::{
     collections::BTreeMap,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
-    path::Path,
     pin::Pin,
     time::Duration,
 };
@@ -132,7 +128,7 @@ pub(crate) struct Mesh {
     pub doc: Doc,
     author: AuthorId,
     vault_id: String,
-    blobs: FsStore,
+    blobs: MemStore,
     downloader: Downloader,
     lookup: MemoryLookup,
     probe_peers: Vec<SocketAddr>,
@@ -142,10 +138,8 @@ pub(crate) struct Mesh {
 }
 
 pub(crate) struct Peers {
-    confirmed: BTreeMap<EndpointId, EndpointAddr>,
     next_attempt: Instant,
     delay: Duration,
-    requested: Option<String>,
 }
 
 pub(crate) fn bootstrap_peers(
@@ -166,7 +160,6 @@ pub(crate) fn bootstrap_peers(
 }
 
 pub(crate) async fn open(
-    directory: &Path,
     key: SecretKey,
     topic: &MeshTopic,
     config: &NetworkConfig,
@@ -175,9 +168,9 @@ pub(crate) async fn open(
     let endpoint = bind_endpoint(key, config, &lookup).await?;
     let discovery = discover_lan_peers(&endpoint, config.mdns).await?;
 
-    let blobs = FsStore::load(directory.join("blobs")).await?;
+    let blobs = MemStore::default();
     let gossip = Gossip::builder().spawn(endpoint.clone());
-    let docs = Docs::persistent(directory.to_owned())
+    let docs = Docs::memory()
         .spawn(endpoint.clone(), (*blobs).clone(), gossip.clone())
         .await?;
 
@@ -375,20 +368,8 @@ pub(crate) async fn close(mesh: Mesh) -> Result<()> {
     Ok(())
 }
 
-pub(crate) async fn load_peers(
-    directory: &Path,
-    mesh: &mut Mesh,
-    bootstrap: &[EndpointAddr],
-) -> Result<Peers> {
-    let stored =
-        storage::with_lock(directory, |replica| storage::read_private(replica, "peers")).await?;
-
-    let confirmed: BTreeMap<EndpointId, EndpointAddr> = match stored {
-        Some(peers) => serde_json::from_str(&peers)?,
-        None => BTreeMap::new(),
-    };
-
-    for peer in confirmed.values().chain(bootstrap) {
+pub(crate) async fn load_peers(mesh: &mut Mesh, bootstrap: &[EndpointAddr]) -> Peers {
+    for peer in bootstrap {
         add_peer(mesh, peer.clone());
     }
 
@@ -397,60 +378,23 @@ pub(crate) async fn load_peers(
     }
 
     let delay = Duration::from_secs(1);
-    Ok(Peers {
-        confirmed,
+    Peers {
         next_attempt: Instant::now() + delay,
         delay,
-        requested: None,
-    })
+    }
 }
 
-pub(crate) async fn remember_peer(
-    peers: &mut Peers,
-    directory: &Path,
-    mesh: &mut Mesh,
-    id: EndpointId,
-) -> Result<()> {
+pub(crate) async fn remember_peer(mesh: &mut Mesh, id: EndpointId) {
     let address = remote_address(mesh.router.endpoint(), id).await;
     add_peer(mesh, address);
-    let Some(peer) = mesh.peers.get(&id) else {
-        return Ok(());
-    };
-
-    if peers.confirmed.get(&id) != Some(peer) {
-        peers.confirmed.insert(id, peer.clone());
-        let bytes = serde_json::to_vec(&peers.confirmed)?;
-        storage::with_lock(directory, move |replica| {
-            storage::write_private(replica, "peers", &bytes)
-        })
-        .await?;
-    }
-
-    Ok(())
 }
 
-pub(crate) async fn reconnect_if_due(
-    peers: &mut Peers,
-    directory: &Path,
-    mesh: &mut Mesh,
-) -> Result<bool> {
-    let pending = storage::with_lock(directory, storage::pending_revision).await?;
-    let new_publication = pending.is_some() && pending != peers.requested;
-    let retry_due = Instant::now() >= peers.next_attempt;
-
-    if !new_publication && !retry_due {
-        return Ok(false);
+pub(crate) async fn reconnect_if_due(peers: &mut Peers, mesh: &mut Mesh) -> Result<()> {
+    if Instant::now() < peers.next_attempt {
+        return Ok(());
     }
 
-    let has_pending = pending.is_some();
-    peers.requested = pending;
-
-    if new_publication {
-        peers.delay = Duration::from_secs(1);
-    } else {
-        peers.delay = (peers.delay * 2).min(Duration::from_secs(60));
-    }
-
+    peers.delay = (peers.delay * 2).min(Duration::from_secs(60));
     peers.next_attempt = Instant::now() + peers.delay;
 
     if mesh.peers.is_empty() && !mesh.probe_peers.is_empty() {
@@ -460,7 +404,7 @@ pub(crate) async fn reconnect_if_due(
     }
 
     connect(mesh).await?;
-    Ok(has_pending)
+    Ok(())
 }
 
 // support

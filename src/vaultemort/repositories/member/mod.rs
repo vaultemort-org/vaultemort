@@ -12,7 +12,7 @@ pub(crate) use main::{add, get, issue, list, remove};
 #[cfg(test)]
 use {
     super::{admin, vault},
-    crate::usecases::publish_vault::Operation,
+    crate::{Storage, usecases::publish_vault::Operation},
     anyhow::Result,
     tempfile::tempdir,
 };

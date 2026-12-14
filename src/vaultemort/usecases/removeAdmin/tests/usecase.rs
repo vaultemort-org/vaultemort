@@ -16,18 +16,18 @@ async fn removing_an_admin_revokes_signing_and_reading_but_never_a_pinned_root()
     let root_id = identity::id(&identity::parse_token(root.token.as_deref()).unwrap()).to_string();
     assert!(matches!(
         remove_admin_usecase(RawParams {
-            directory: root.directory.clone(),
+            storage: Storage::file(&root.vault_file),
             token: root.token.clone(),
-            network: root.network.clone(),
+            sync: SyncOptions::new(root.network.clone()),
             id: root_id,
         })
         .await,
         Err(UsecaseError::InvalidParams(ParamError::RootEnrollment))
     ));
     let own_removal = RawParams {
-        directory: admin.state.directory.clone(),
+        storage: Storage::file(&admin.state.vault_file),
         token: admin.state.token.clone(),
-        network: admin.state.network.clone(),
+        sync: SyncOptions::new(admin.state.network.clone()),
         id: admin.id.clone(),
     };
     assert!(matches!(
@@ -36,9 +36,9 @@ async fn removing_an_admin_revokes_signing_and_reading_but_never_a_pinned_root()
     ));
 
     let removal = RawParams {
-        directory: root.directory.clone(),
+        storage: Storage::file(&root.vault_file),
         token: root.token.clone(),
-        network: root.network.clone(),
+        sync: SyncOptions::new(root.network.clone()),
         id: admin.id.clone(),
     };
     assert!(remove_admin_usecase(removal).await.is_ok());
@@ -52,12 +52,11 @@ async fn removing_an_admin_revokes_signing_and_reading_but_never_a_pinned_root()
     assert!(encryption::decrypt(ciphertext, &revoked.secret_key).is_err());
 
     let attempt = publish_vault::RawParams {
-        directory: admin.state.directory.clone(),
+        storage: Storage::file(&admin.state.vault_file),
         token: admin.state.token.clone(),
-        network: admin.state.network.clone(),
+        sync: SyncOptions::new(admin.state.network.clone()),
         operations: vec![],
         confirm: false,
-        report: |_| {},
         expected_version: None,
     };
     assert!(matches!(

@@ -23,9 +23,9 @@ async fn revoking_a_path_reencrypts_its_secrets_for_the_remaining_readers() {
     let vault = dir.path().join("vaultemort.json");
     let before = fs::read(&vault).unwrap();
     let revocation = |issuer: &TestVault| RawParams {
-        directory: issuer.directory.clone(),
+        storage: Storage::file(&issuer.vault_file),
         token: issuer.token.clone(),
-        network: issuer.network.clone(),
+        sync: SyncOptions::new(issuer.network.clone()),
         path: "/app/".into(),
         id: identity::id(&member).to_string(),
     };

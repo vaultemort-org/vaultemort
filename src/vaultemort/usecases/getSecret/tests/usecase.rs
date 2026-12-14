@@ -6,12 +6,10 @@ async fn rejects_an_absent_secret_and_a_conflicting_directory_binding() {
     let state = root(dir.path());
     publish(&state, vec![]).await;
     let request = |reader: &TestVault| RawParams {
-        directory: reader.directory.clone(),
+        sync: SyncOptions::default(),
+        refresh: false,
+        storage: Storage::file(&reader.vault_file),
         token: reader.token.clone(),
-        network: reader.network.clone(),
-        sync: false,
-        shutdown: CancellationToken::new(),
-        report: |_| {},
         path: "/missing".into(),
     };
     assert!(matches!(
@@ -41,12 +39,10 @@ async fn refuses_a_stored_secret_outside_the_readers_grants() {
         ..state
     };
     let request = RawParams {
-        directory: reader.directory.clone(),
+        sync: SyncOptions::default(),
+        refresh: false,
+        storage: Storage::file(&reader.vault_file),
         token: reader.token.clone(),
-        network: reader.network.clone(),
-        sync: false,
-        shutdown: CancellationToken::new(),
-        report: |_| {},
         path: "/app/KEY".into(),
     };
     assert!(matches!(
@@ -56,7 +52,7 @@ async fn refuses_a_stored_secret_outside_the_readers_grants() {
 }
 
 #[tokio::test]
-async fn does_not_read_the_local_snapshot_after_an_interrupted_sync() {
+async fn does_not_read_the_local_vault_after_an_interrupted_sync() {
     let dir = tempdir().unwrap();
     let state = root(dir.path());
     publish(
@@ -64,19 +60,20 @@ async fn does_not_read_the_local_snapshot_after_an_interrupted_sync() {
         vec![Operation::Set("/app/KEY".into(), "local".into())],
     )
     .await;
-    let shutdown = CancellationToken::new();
-    shutdown.cancel();
+    let sync = SyncOptions::new(state.network);
+    sync.shutdown.cancel();
 
     let result = get_secret_usecase(RawParams {
-        directory: state.directory.clone(),
-        token: state.token.clone(),
-        network: state.network.clone(),
-        sync: true,
-        shutdown,
-        report: |_| {},
+        storage: Storage::file(state.vault_file),
+        token: state.token,
+        sync,
+        refresh: true,
         path: "/app/KEY".into(),
     })
     .await;
 
-    assert!(matches!(result, Err(UsecaseError::Failure(_))));
+    let Err(UsecaseError::Failure(error)) = result else {
+        panic!("expected an interrupted sync");
+    };
+    assert!(matches!(error.downcast_ref(), Some(SyncError::Cancelled)));
 }

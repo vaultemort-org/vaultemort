@@ -21,9 +21,9 @@ async fn grants_one_path_without_exposing_other_paths() {
         ..root.clone()
     };
     let grant = |issuer: &TestVault, path: &str| RawParams {
-        directory: issuer.directory.clone(),
+        storage: Storage::file(&issuer.vault_file),
         token: issuer.token.clone(),
-        network: issuer.network.clone(),
+        sync: SyncOptions::new(issuer.network.clone()),
         path: path.into(),
         id: identity::id(&member).to_string(),
     };
@@ -65,9 +65,9 @@ async fn only_publish_creates_a_vault() {
     let owner = identity::parse_token(root.token.as_deref()).unwrap();
     let member = identity::issue_for(owner.root, owner.topic, Vec::new());
     let grant = RawParams {
-        directory: root.directory.clone(),
+        storage: Storage::file(&root.vault_file),
         token: root.token.clone(),
-        network: root.network.clone(),
+        sync: SyncOptions::new(root.network.clone()),
         path: "/app/".into(),
         id: identity::id(&member).to_string(),
     };

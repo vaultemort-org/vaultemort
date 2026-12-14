@@ -39,13 +39,19 @@ of that library, not the owner of the core implementation.
 
 ### Vault location
 
-Provide a `--dir <directory>` option to select the local Vaultemort directory.
-The accepted vault JSON is stored at `<directory>/vaultemort.json`.
+`--uri <URI>` overrides `VAULTEMORT_URI` (default: `file:///var/lib/vaultemort/vaultemort.json`).
+A local file URI or plain path names a regular file containing the signed vault.
+The only companion is an empty `<filename>.lock` file. Remote hosts are unsupported.
+Iroh documents, blobs and discovered peers live in memory for the network session.
 
-This preserves the existing directory-option meaning: `--dir` selects the
-containing directory, not a JSON filename. Related persisted identities and
-iroh state should be scoped to that directory so separate directories can host
-independent local instances.
+`memory://` selects a process-local replica, including Iroh documents, blobs,
+peer addresses and coordination state. CLI commands synchronize before
+using that replica and require peer confirmation for changes. Only filesystem
+replicas can initialize a vault or publish with `--no-confirm`.
+
+Rust callers can clone a `Storage::memory()` handle to reuse a verified vault
+across operations. A new handle starts empty. An explicit refresh contacts a
+peer even if the handle already has data.
 
 ### Iroh networking
 
@@ -158,7 +164,7 @@ vaultemort publish \
 Apply operations first to last, then encrypt, sign, and publish one complete
 vault. A failure before commit leaves the accepted vault unchanged.
 
-If no local vault exists, `publish` creates the initial `vaultemort.json` and
+If no local vault exists, `publish` creates the configured vault file and
 publishes it. No operations or secrets are required:
 
 ```bash
@@ -222,7 +228,7 @@ the application only when its effective decrypted environment changes.
 
 | Option/action | Example | Description |
 | --- | --- | --- |
-| `--dir <directory>` | `vaultemort --dir /srv/vaultemort get /app/TOKEN` | Select the directory containing `vaultemort.json` and related local state. |
+| `--uri <URI>` | `vaultemort --uri memory:// get /app/TOKEN` | Select a local file or an in-memory replica. |
 | `--iroh-<flagname>` | Concrete networking flags to be defined. | Configure supported iroh endpoint, relay, discovery, and connection settings. |
 | `--iroh-mdns=false` | `vaultemort agent --iroh-mdns=false` | Disable default automatic LAN discovery; proposed Vaultemort flag. |
 | `--iroh-peer <peer-address>` | `vaultemort agent --iroh-peer <peer-address>` | Optionally supply a bootstrap peer; repeatable; proposed Vaultemort flag. |
@@ -516,8 +522,8 @@ it removed; removing and then adding it leaves it present.
 9. Release the commit lock and broadcast the signed bytes to the shared document.
    By default, keep the endpoint open until one peer confirms the exact revision
    or `--check-timeout` expires. A timeout leaves the local commit intact.
-   With `--no-confirm`, return after broadcasting without waiting for a peer.
-   This also allows handing the broadcast to an agent already using the replica.
+   With `--no-confirm`, save locally and make a best-effort broadcast. A running
+   agent watches the file for changes. Intermediate revisions may never reach a peer.
 
 The creating root is enrolled in the root-signed admin list with its age
 public key, so its read-all access cannot be removed by an admin.
@@ -667,14 +673,16 @@ vaultemort get /app/TOKEN | command
 
 ## Local persistence and safety
 
-Persist together:
+A single JSON file stores the complete encrypted, signed vault and its versions.
+Compute the revision hash from the file bytes. Write a private temporary file in
+the same directory, sync it, then atomically rename it over the vault and sync
+the directory. The companion lock file coordinates agents and writers and holds
+no state. A copy of the JSON is sufficient to start a new replica.
 
-- The accepted complete signed JSON.
-- Its accepted versions.
-- Its content hash.
-
-These do not need separate files. Persisting the accepted state prevents an
-existing member from accepting an older version after restart.
+On Linux and Android, independent byte ranges coordinate file transactions,
+agent ownership and short broadcasts. Other Unix systems lock the directory
+for transactions and the companion file for the agent; short broadcasts may
+overlap on those systems.
 
 - Activation must expose either the complete previous or complete new vault.
 - Use appropriate atomic persistence and crash-durability mechanisms.
@@ -699,8 +707,8 @@ existing member from accepting an older version after restart.
 
 - Start the managed app only after a successful peer sync and verification of the complete vault.
 - By default, `publish` waits for a peer to confirm the exact signed revision. `publish --no-confirm` commits and broadcasts without waiting for peer confirmation.
-- Bind each replica directory to one document before its first sync.
-- Retry missing blobs by hash across peers and restarts.
+- Check the vault ID and pinned root against the signed JSON before accepting changes.
+- Retry missing blobs by hash across peers. Reconnect using discovery or configured peers after restart.
 - Retry offline peers with backoff and release sockets between interval checks.
 - Cancel active sync checks and stop the managed process group on shutdown.
 - Protect root read access with root-signed state; root age-key enrollment and rotation still need a defined procedure.

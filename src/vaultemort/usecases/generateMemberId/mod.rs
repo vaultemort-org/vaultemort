@@ -2,16 +2,15 @@ mod main;
 mod validator;
 
 use crate::{
-    Member, NetworkConfig, PublishError,
+    Member, PublishError, Storage, SyncOptions,
     repositories::{
         member,
         vault::{self, Vault},
     },
-    utils::{identity, vault as vault_utils},
+    utils::{identity, storage, vault as vault_utils},
 };
 use anyhow::{Error, Result};
-use iroh::EndpointId;
-use std::{fmt, path::PathBuf};
+use std::fmt;
 use validator::parse_params;
 
 pub use crate::utils::error::{Rejection as ParamError, UsecaseError};
@@ -42,13 +41,12 @@ mod tests {
     use super::*;
     use crate::test_support::*;
     use crate::{
-        SignedVault,
+        NetworkConfig, SignedVault,
         usecases::{get_secret, publish_vault::Operation},
     };
     use serde_json::from_slice;
-    use std::{fs, time::Duration};
+    use std::fs;
     use tempfile::tempdir;
-    use tokio_util::sync::CancellationToken;
 
     mod usecase;
     mod validator;

@@ -12,12 +12,12 @@ async fn returns_the_registered_identity_only_after_its_grant_is_committed() {
         ],
     )
     .await;
-    let vault = root.directory.join("vaultemort.json");
+    let vault = root.vault_file.clone();
     let original: SignedVault = from_slice(&fs::read(&vault).unwrap()).unwrap();
     let request = |issuer: &TestVault| RawParams {
-        directory: issuer.directory.clone(),
+        storage: Storage::file(&issuer.vault_file),
         token: issuer.token.clone(),
-        network: issuer.network.clone(),
+        sync: SyncOptions::new(issuer.network.clone()),
         add_to: Some("/app/".into()),
     };
     let Ok(member) = generate_member_id_usecase(request(&root)).await else {
@@ -33,12 +33,10 @@ async fn returns_the_registered_identity_only_after_its_grant_is_committed() {
         ..root
     };
     let value = get_secret::get_secret_usecase(get_secret::RawParams {
-        directory: reader.directory.clone(),
+        sync: SyncOptions::default(),
+        refresh: false,
+        storage: Storage::file(&reader.vault_file),
         token: reader.token.clone(),
-        network: reader.network.clone(),
-        sync: false,
-        shutdown: CancellationToken::new(),
-        report: |_| {},
         path: "/app/KEY".into(),
     })
     .await;
@@ -59,15 +57,14 @@ async fn a_failed_registration_only_returns_the_member_if_its_grant_was_committe
     let dir = tempdir().unwrap();
     let root = root(dir.path());
     publish(&root, vec![]).await;
-    let lease = fs::File::open(dir.path().join(".vaultemort/mesh.lock")).unwrap();
-    lease.try_lock().unwrap();
+    let occupied = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let request = || RawParams {
         token: root.token.clone(),
-        directory: root.directory.clone(),
-        network: NetworkConfig {
-            check_timeout: Duration::ZERO,
+        storage: Storage::file(&root.vault_file),
+        sync: SyncOptions::new(NetworkConfig {
+            bind: vec![occupied.local_addr().unwrap()],
             ..root.network.clone()
-        },
+        }),
         add_to: Some("/app/".into()),
     };
 

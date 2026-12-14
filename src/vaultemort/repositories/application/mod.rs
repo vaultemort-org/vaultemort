@@ -1,19 +1,15 @@
 mod main;
 
 use super::secret::{Environment, changed_environment};
-use crate::Member;
+use crate::{Member, Storage};
 use anyhow::{Context, Result};
+use iroh_blobs::Hash;
 use nix::{
     errno::Errno,
     sys::signal::{Signal, killpg},
     unistd::Pid,
 };
-use std::{
-    ffi::OsString,
-    os::unix::process::ExitStatusExt,
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{ffi::OsString, os::unix::process::ExitStatusExt, time::Duration};
 use tokio::{
     process::{Child, Command},
     sync::watch,
@@ -32,7 +28,7 @@ pub(crate) struct Application {
 struct ProcessState {
     process: Option<(Child, Pid)>,
     environment: Option<Environment>,
-    revision: Option<PathBuf>,
+    revision: Option<Hash>,
 }
 
 #[cfg(test)]

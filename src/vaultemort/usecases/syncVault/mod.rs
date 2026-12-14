@@ -1,17 +1,13 @@
 mod main;
 mod validator;
 
-use crate::{
-    Member,
-    repositories::{
-        member,
-        mesh::{self, Schedule, sync_once},
-        vault,
-    },
+use crate::repositories::{
+    member,
+    mesh::{self, Schedule, sync_once},
+    vault,
 };
+use crate::{Member, Storage, SyncOptions};
 use anyhow::Result;
-use std::path::PathBuf;
-use tokio_util::sync::CancellationToken;
 use validator::{Params, parse_params};
 
 pub use crate::repositories::mesh::{AgentEvent, NetworkConfig};
@@ -25,13 +21,15 @@ mod tests {
     use super::*;
     use crate::test_support::*;
     use crate::usecases::{
-        publish_vault::Operation,
+        get_secret,
+        publish_vault::{self, Operation},
         start_agent::{self, SyncMode, start_agent_usecase},
     };
-    use crate::utils::identity;
-    use std::time::Duration;
+    use crate::{SyncError, utils::identity};
+    use std::{fs, sync::Arc, time::Duration};
     use tempfile::tempdir;
     use tokio::{sync::mpsc, time::timeout};
+    use tokio_util::sync::CancellationToken;
 
     mod usecase;
     mod validator;

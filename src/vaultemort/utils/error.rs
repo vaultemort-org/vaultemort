@@ -10,10 +10,12 @@ pub enum Rejection {
     InvalidToken,
     #[error("the signer is not authorized for this change")]
     Unauthorized,
-    #[error("this directory is bound to a different vault")]
+    #[error("this replica is bound to a different vault")]
     WrongVault,
-    #[error("no accepted vault in this directory")]
+    #[error("no accepted vault in this replica")]
     MissingVault,
+    #[error("in-memory storage requires peer confirmation; --no-confirm is not supported")]
+    MemoryConfirmation,
     #[error("this secret does not exist or is not readable with this identity")]
     UnreadableSecret,
     #[error("the local clock is behind the accepted version")]

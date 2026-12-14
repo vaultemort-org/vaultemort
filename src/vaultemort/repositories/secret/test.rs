@@ -5,6 +5,7 @@ use crate::test_support::{publish, root};
 async fn reads_staged_writes_before_committed_values_and_forgets_deleted_ones() -> Result<()> {
     let dir = tempdir()?;
     let state = root(dir.path());
+    let storage = Storage::file(&state.vault_file);
     publish(
         &state,
         vec![Operation::Set("/KEY".into(), "committed".into())],
@@ -12,7 +13,7 @@ async fn reads_staged_writes_before_committed_values_and_forgets_deleted_ones() 
     .await;
 
     let signer = member::get(state.token.as_deref())?;
-    let mut vault = vault::open(&state.directory, signer).await?;
+    let mut vault = vault::open(&storage, signer).await?;
     assert_eq!(read(get(&vault, "/KEY")?)?, b"committed");
 
     set(&mut vault, "/KEY".into(), b"staged".to_vec());
@@ -30,11 +31,12 @@ async fn reads_staged_writes_before_committed_values_and_forgets_deleted_ones() 
 async fn a_member_without_a_grant_cannot_read_a_secret() -> Result<()> {
     let dir = tempdir()?;
     let state = root(dir.path());
+    let storage = Storage::file(&state.vault_file);
     publish(&state, vec![Operation::Set("/KEY".into(), "value".into())]).await;
 
     let owner = identity::parse_token(state.token.as_deref())?;
     let outsider = identity::issue_for(owner.root, owner.topic, Vec::new());
-    let vault = vault::open(&state.directory, outsider).await?;
+    let vault = vault::open(&storage, outsider).await?;
 
     let error = get(&vault, "/KEY")
         .err()
@@ -48,6 +50,7 @@ async fn exposes_only_secrets_under_the_selected_path_and_skips_an_unchanged_rev
 {
     let dir = tempdir()?;
     let state = root(dir.path());
+    let storage = Storage::file(&state.vault_file);
     publish(
         &state,
         vec![
@@ -58,7 +61,7 @@ async fn exposes_only_secrets_under_the_selected_path_and_skips_an_unchanged_rev
     .await;
 
     let member = identity::parse_token(state.token.as_deref())?;
-    let change = changed_environment(&state.directory, &member, "/app/", None).await?;
+    let change = changed_environment(&storage, &member, "/app/", None).await?;
     let Some((revision, environment)) = change else {
         panic!("expected the published environment")
     };
@@ -67,7 +70,7 @@ async fn exposes_only_secrets_under_the_selected_path_and_skips_an_unchanged_rev
         Environment::from([("KEY".into(), "app".into())])
     );
 
-    let unchanged = changed_environment(&state.directory, &member, "/app/", Some(revision)).await?;
+    let unchanged = changed_environment(&storage, &member, "/app/", Some(revision)).await?;
     assert!(unchanged.is_none());
     Ok(())
 }

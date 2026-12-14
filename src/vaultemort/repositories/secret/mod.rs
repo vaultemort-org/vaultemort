@@ -2,17 +2,13 @@ mod main;
 
 use super::vault::{self, Vault};
 use crate::{
-    Member,
+    Member, Storage,
     utils::{encryption, error::Rejection, identity, vault as vault_utils},
 };
 use anyhow::{Context, Result, ensure};
 use iroh::SecretKey;
-use std::{
-    collections::BTreeMap,
-    ffi::OsString,
-    os::unix::ffi::OsStringExt,
-    path::{Path, PathBuf},
-};
+use iroh_blobs::Hash;
+use std::{collections::BTreeMap, ffi::OsString, os::unix::ffi::OsStringExt};
 
 pub(super) use main::changed_environment;
 pub(crate) use main::{delete, get, list, list_paths, read, set};

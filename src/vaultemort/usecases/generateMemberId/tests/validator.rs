@@ -1,13 +1,14 @@
 use super::*;
 
 #[tokio::test]
-async fn checks_the_path_first_and_needs_an_admin_only_to_register() {
+async fn checks_the_path_and_needs_an_admin_only_to_register() {
     let dir = tempdir().unwrap();
     let directory = dir.path().join("absent");
+    let root = root(&directory);
     let bad_path = RawParams {
-        directory: directory.clone(),
-        token: Some("invalid".into()),
-        network: Default::default(),
+        storage: Storage::file(directory.join("vaultemort.json")),
+        token: root.token.clone(),
+        sync: SyncOptions::default(),
         add_to: Some("/app".into()),
     };
     assert_eq!(
@@ -16,7 +17,6 @@ async fn checks_the_path_first_and_needs_an_admin_only_to_register() {
     );
     assert!(!directory.exists());
 
-    let root = root(&directory);
     let owner = identity::parse_token(root.token.as_deref()).unwrap();
     let plain_member = identity::issue_for(owner.root, owner.topic, Vec::new());
     let reader = TestVault {
@@ -25,9 +25,9 @@ async fn checks_the_path_first_and_needs_an_admin_only_to_register() {
     };
 
     let Ok(unregistered) = parse_params(RawParams {
-        directory: reader.directory.clone(),
+        storage: Storage::file(&reader.vault_file),
         token: reader.token.clone(),
-        network: reader.network.clone(),
+        sync: SyncOptions::new(reader.network.clone()),
         add_to: None,
     })
     .await
@@ -37,9 +37,9 @@ async fn checks_the_path_first_and_needs_an_admin_only_to_register() {
     assert!(unregistered.registration.is_none());
 
     let registration = |issuer: &TestVault| RawParams {
-        directory: issuer.directory.clone(),
+        storage: Storage::file(&issuer.vault_file),
         token: issuer.token.clone(),
-        network: issuer.network.clone(),
+        sync: SyncOptions::new(issuer.network.clone()),
         add_to: Some("/app/".into()),
     };
 

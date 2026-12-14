@@ -2,33 +2,28 @@ mod main;
 
 use super::mesh;
 use crate::{
-    Member, NetworkConfig, SignedVault, VaultContent,
+    Member, SignedVault, Storage, SyncOptions, VaultContent,
     utils::{
         error::Rejection,
         identity,
-        storage::{self, Replica, SnapshotOrigin},
+        storage::{self, Replica},
         vault as vault_utils,
     },
 };
 use anyhow::{Result, ensure};
 use iroh::EndpointId;
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
-
-use tokio_util::sync::CancellationToken;
+use iroh_blobs::Hash;
+use std::{collections::BTreeMap, sync::Arc};
 
 pub(super) use main::supersedes;
 pub(crate) use main::{
-    accept_publication, check_topic, commit, id, open, open_or_create, read_changed, require_admin,
-    require_version, status, version,
+    accept_publication, check_topic, commit, id, open, open_or_create, open_synced, read_changed,
+    require_admin, require_version, status, version,
 };
 
 pub(crate) struct Vault {
-    directory: PathBuf,
-    pub(super) revision: Option<PathBuf>,
+    storage: Storage,
+    pub(super) revision: Option<Hash>,
     previous: Option<SignedVault>,
     pub(super) member: Member,
     pub(super) content: VaultContent,
@@ -37,9 +32,9 @@ pub(crate) struct Vault {
 }
 
 pub(crate) struct SignedDraft {
-    directory: PathBuf,
+    storage: Storage,
     member: Member,
-    base: Option<PathBuf>,
+    base: Option<Hash>,
     bytes: Vec<u8>,
     admins_version: u64,
     version: u64,
@@ -52,7 +47,7 @@ pub struct VaultVersion {
 }
 
 pub struct Publication {
-    pub hash: iroh_blobs::Hash,
+    pub hash: Hash,
     pub vault_id: String,
     pub admins_version: u64,
     pub version: u64,

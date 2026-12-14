@@ -32,11 +32,12 @@ fn only_a_pinned_root_is_root_and_it_cannot_be_removed() {
 async fn a_root_enrolls_and_removes_admins_but_never_itself() -> Result<()> {
     let dir = tempdir()?;
     let state = root(dir.path());
+    let storage = Storage::file(&state.vault_file);
     publish(&state, vec![Operation::Set("/KEY".into(), "value".into())]).await;
 
     let signer = identity::parse_token(state.token.as_deref())?;
     let root_id = identity::id(&signer);
-    let mut vault = vault::open(&state.directory, signer).await?;
+    let mut vault = vault::open(&storage, signer).await?;
 
     let admin = issue(Some(&vault.member), Vec::new());
     let admin_id = identity::id(&admin);
@@ -55,12 +56,13 @@ async fn a_root_enrolls_and_removes_admins_but_never_itself() -> Result<()> {
 async fn a_plain_admin_cannot_change_admins() -> Result<()> {
     let dir = tempdir()?;
     let state = root(dir.path());
+    let storage = Storage::file(&state.vault_file);
     publish(&state, vec![Operation::Set("/KEY".into(), "value".into())]).await;
 
     let owner = identity::parse_token(state.token.as_deref())?;
     let admin = issue(Some(&owner), Vec::new());
     let admin_id = identity::id(&admin);
-    let mut vault = vault::open(&state.directory, admin).await?;
+    let mut vault = vault::open(&storage, admin).await?;
 
     assert_eq!(add(&mut vault, admin_id), Err(Rejection::Unauthorized));
     Ok(())

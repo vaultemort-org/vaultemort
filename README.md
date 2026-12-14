@@ -17,7 +17,7 @@ Root is the pinned trust anchor embedded in every node's token. Use it only to b
 vaultemort generate-admin
 
 export VAULTEMORT_TOKEN="<ROOT_TOKEN>"
-export VAULTEMORT_DIR="./vault"
+export VAULTEMORT_URI="./vault/vaultemort.json"
 
 # 2. Initialize the vault
 vaultemort publish --no-confirm
@@ -40,13 +40,15 @@ vaultemort remove-admin <ADMIN_ID>
 
 `vaultemort publish` waits for one peer to confirm the exact signed revision. The default timeout is 20 seconds (`--check-timeout`). A timeout returns a nonzero exit code but keeps the local commit. Check the vault before retrying.
 
-Use `vaultemort publish --no-confirm` to broadcast without waiting, including when initializing a vault or handing a change to an agent already running in the same directory.
+Use `vaultemort publish --no-confirm` to broadcast without waiting, including when initializing a vault or handing a change to an agent already running on the same vault file.
+
+`VAULTEMORT_URI` (or `--uri`) selects the replica: a vault file path, a `file:///` URI, or `memory://` for an in-memory replica that syncs from a peer first. The default is `file:///var/lib/vaultemort/vaultemort.json`. `VAULTEMORT_DIR` is no longer read; point `VAULTEMORT_URI` at `<old dir>/vaultemort.json` instead.
 
 Admins perform day-to-day secret and member management using `<ADMIN_TOKEN>`. Any change re-encrypts only affected secrets and broadcasts a newly signed vault revision to the mesh.
 
 ```sh
 export VAULTEMORT_TOKEN="<ADMIN_TOKEN>"
-export VAULTEMORT_DIR="./vault"
+export VAULTEMORT_URI="./vault/vaultemort.json"
 
 # 1. Publish secrets (flags are applied in order in one atomic commit)
 vaultemort publish \
@@ -80,7 +82,7 @@ Members only hold their own `<MEMBER_TOKEN>` and can decrypt secrets under their
 
 ```sh
 export VAULTEMORT_TOKEN="<MEMBER_TOKEN>"
-export VAULTEMORT_DIR="./vault"
+export VAULTEMORT_URI="./vault/vaultemort.json"
 
 # 1. Sync live over Iroh and supervise an app (injects /app/* as env vars;
 #    restarts only when effective readable secrets change)
@@ -95,6 +97,9 @@ vaultemort agent
 
 # 2. One-shot sync and read (ideal for CI / GitHub Actions)
 vaultemort get --sync --peers <SEED_ID> /app/DB_URL
+
+# Or read without saving a replica to disk
+vaultemort --uri memory:// get --peers <SEED_ID> /app/DB_URL
 
 # Or sync once and read from the local replica later
 vaultemort sync --peers <SEED_ID>

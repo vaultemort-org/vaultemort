@@ -40,9 +40,9 @@ async fn only_a_root_enrolls_admins_who_then_read_every_secret() {
 // support
 fn enrollment(issuer: &TestVault, signer: &Signer) -> RawParams {
     RawParams {
-        directory: issuer.directory.clone(),
+        storage: Storage::file(&issuer.vault_file),
         token: issuer.token.clone(),
-        network: issuer.network.clone(),
+        sync: SyncOptions::new(issuer.network.clone()),
         id: signer.id.clone(),
     }
 }

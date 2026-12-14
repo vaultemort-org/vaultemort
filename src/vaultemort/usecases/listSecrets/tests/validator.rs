@@ -6,7 +6,8 @@ async fn rejects_missing_or_malformed_tokens() {
 
     for token in [None, Some("bad-token".into())] {
         let error = list_secrets_usecase(RawParams {
-            directory: dir.path().to_owned(),
+            sync: SyncOptions::default(),
+            storage: Storage::file(dir.path().join("vaultemort.json")),
             token,
         })
         .await

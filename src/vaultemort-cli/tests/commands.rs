@@ -9,8 +9,8 @@ fn cli(dir: &Path, env: &BTreeMap<String, String>, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_vaultemort"))
         .env_remove("VAULTEMORT_TOKEN")
         .envs(env)
-        .arg("--dir")
-        .arg(dir)
+        .arg("--uri")
+        .arg(dir.join("vaultemort.json"))
         .args(args)
         .output()
         .unwrap()
@@ -129,15 +129,14 @@ fn reports_the_broadcast_result_even_if_the_commit_succeeded() {
     let first = success(cli(dir.path(), &root, &["publish", "--no-confirm"]));
     assert!(first.starts_with("published "));
 
-    let private = dir.path().join(".vaultemort");
-    let lease = std::fs::File::open(private.join("mesh.lock")).unwrap();
-    lease.try_lock().unwrap();
+    let occupied = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let address = occupied.local_addr().unwrap().to_string();
     let failed = cli(
         dir.path(),
         &root,
         &[
-            "--check-timeout",
-            "50ms",
+            "--bind",
+            &address,
             "publish",
             "--no-confirm",
             "--set",
@@ -157,13 +156,7 @@ fn reports_the_broadcast_result_even_if_the_commit_succeeded() {
     let registration = cli(
         dir.path(),
         &root,
-        &[
-            "--check-timeout",
-            "50ms",
-            "generate-member-id",
-            "--add-to",
-            "/",
-        ],
+        &["--bind", &address, "generate-member-id", "--add-to", "/"],
     );
     assert_eq!(registration.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&registration.stderr).contains("broadcast failed"));
@@ -182,7 +175,7 @@ fn shows_binary_version_help_and_rejects_an_unsupported_network_flag() {
     );
     assert!(success(cli(dir.path(), &env, &["--help"])).contains("EXAMPLES:"));
     let without_arguments = Command::new(env!("CARGO_BIN_EXE_vaultemort"))
-        .env("VAULTEMORT_DIR", dir.path())
+        .env("VAULTEMORT_URI", dir.path().join("vaultemort.json"))
         .output()
         .unwrap();
     let help = success(without_arguments);
@@ -214,8 +207,8 @@ fn invalid_schedule_is_a_parameter_error_and_shutdown_preserves_the_shell_exit_s
         .envs(&root)
         .current_dir(dir)
         .args([
-            "--dir",
-            ".",
+            "--uri",
+            "vaultemort.json",
             "run",
             "/",
             "echo ready > ready; exec sleep 60",
@@ -314,8 +307,8 @@ fn agent_reports_its_identity_and_get_syncs_before_reading() {
     let bind = format!("127.0.0.1:{port}");
     let mut agent = Command::new(env!("CARGO_BIN_EXE_vaultemort"))
         .envs(&root)
-        .arg("--dir")
-        .arg(&seed_dir)
+        .arg("--uri")
+        .arg(seed_dir.join("vaultemort.json"))
         .args(["--bind", &bind, "agent"])
         .stderr(Stdio::piped())
         .spawn()
@@ -336,6 +329,15 @@ fn agent_reports_its_identity_and_get_syncs_before_reading() {
         &worker,
         &["--peers", &seed_peer, "get", "--sync", "/app/KEY"],
     );
+    let empty = tempdir().unwrap();
+    let memory = Command::new(env!("CARGO_BIN_EXE_vaultemort"))
+        .envs(&worker)
+        .env("VAULTEMORT_URI", "memory://")
+        .env("TMPDIR", dir.path().join("unavailable"))
+        .current_dir(empty.path())
+        .args(["--peers", &seed_peer, "get", "/app/KEY"])
+        .output()
+        .unwrap();
     agent.kill().unwrap();
     agent.wait().unwrap();
 
@@ -344,6 +346,8 @@ fn agent_reports_its_identity_and_get_syncs_before_reading() {
     assert!(agent_vault_line.starts_with("vault: "));
     let reader_log = String::from_utf8_lossy(&read.stderr).into_owned();
     assert_eq!(success(read), "from-seed");
+    assert_eq!(success(memory), "from-seed");
+    assert_eq!(std::fs::read_dir(empty.path()).unwrap().count(), 0);
     assert!(reader_log.contains(&format!("id: {}", worker["ID"])));
     assert!(reader_log.contains(&agent_vault_line));
     assert!(reader_log.contains(&format!("synced with: {}", root["ID"])));
@@ -381,8 +385,8 @@ fn get_sync_interrupted_by_a_signal_does_not_read_the_local_snapshot() {
 
     let mut reader = Command::new(env!("CARGO_BIN_EXE_vaultemort"))
         .envs(&root)
-        .arg("--dir")
-        .arg(dir)
+        .arg("--uri")
+        .arg(dir.join("vaultemort.json"))
         .args([
             "--peers",
             &unreachable_peer["ID"],
@@ -414,6 +418,89 @@ fn get_sync_interrupted_by_a_signal_does_not_read_the_local_snapshot() {
 }
 
 #[test]
+fn memory_commands_require_an_existing_peer_but_identity_generation_stays_local() {
+    let dir = tempdir().unwrap();
+    let memory = |env: &BTreeMap<String, String>, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_vaultemort"))
+            .env_remove("VAULTEMORT_TOKEN")
+            .envs(env)
+            .current_dir(dir.path())
+            .args([
+                "--uri",
+                "memory://",
+                "--mdns=false",
+                "--relay=disabled",
+                "--dns=false",
+                "--probe-port=0",
+                "--check-timeout=100ms",
+            ])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let root = identity(memory(&BTreeMap::new(), &["generate-admin"]));
+    let worker = identity(memory(&root, &["generate-member-id"]));
+    assert_ne!(root["ID"], worker["ID"]);
+
+    let unconfirmed = memory(&root, &["publish", "--no-confirm"]);
+    assert_eq!(unconfirmed.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&unconfirmed.stderr).contains("--no-confirm"));
+
+    for command in ["publish", "agent", "sync"] {
+        let offline = memory(&root, &[command]);
+
+        assert_eq!(offline.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&offline.stderr).contains("cannot initialize"));
+    }
+
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn named_vault_files_in_one_directory_have_independent_state() {
+    let dir = tempdir().unwrap();
+    let work = identity(cli(dir.path(), &BTreeMap::new(), &["generate-admin"]));
+    let personal = identity(cli(dir.path(), &BTreeMap::new(), &["generate-admin"]));
+    let personal_file = dir.path().join("personal vault.json");
+    let uri = url::Url::from_file_path(&personal_file).unwrap();
+    let command = |token: &BTreeMap<String, String>, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_vaultemort"))
+            .current_dir(dir.path())
+            .envs(token)
+            .env("VAULTEMORT_URI", uri.as_str())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+
+    success(command(
+        &personal,
+        &["publish", "--no-confirm", "--set", "/KEY", "personal"],
+    ));
+    success(command(
+        &work,
+        &[
+            "--uri",
+            "work.json",
+            "publish",
+            "--no-confirm",
+            "--set",
+            "/KEY",
+            "work",
+        ],
+    ));
+
+    assert!(personal_file.is_file());
+    assert!(dir.path().join("work.json").is_file());
+    assert_eq!(
+        success(command(&work, &["--uri", "./work.json", "get", "/KEY"])),
+        "work"
+    );
+    assert_eq!(success(command(&personal, &["get", "/KEY"])), "personal");
+    assert_eq!(command(&work, &["get", "/KEY"]).status.code(), Some(2));
+}
+
+#[test]
 fn get_without_sync_waiting_for_the_replica_lock_is_terminated_by_a_signal() {
     use nix::{
         sys::signal::{Signal, kill},
@@ -429,24 +516,52 @@ fn get_without_sync_waiting_for_the_replica_lock_is_terminated_by_a_signal() {
         &root,
         &["publish", "--no-confirm", "--set", "/app/KEY", "local"],
     ));
-    let replica_lock = File::open(dir.join(".vaultemort/replica.lock")).unwrap();
-    replica_lock.lock().unwrap();
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let _replica_lock = {
+        use nix::{
+            fcntl::{FcntlArg, fcntl},
+            libc,
+        };
+
+        let file = File::options()
+            .write(true)
+            .open(dir.join("vaultemort.json.lock"))
+            .unwrap();
+        let transaction = libc::flock {
+            l_type: libc::F_WRLCK as _,
+            l_whence: libc::SEEK_SET as _,
+            l_start: 0,
+            l_len: 1,
+            l_pid: 0,
+        };
+        fcntl(&file, FcntlArg::F_OFD_SETLK(&transaction)).unwrap();
+        file
+    };
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    let _replica_lock = {
+        let directory = File::open(dir).unwrap();
+        directory.lock().unwrap();
+        directory
+    };
 
     let mut reader = Command::new(env!("CARGO_BIN_EXE_vaultemort"))
         .envs(&root)
-        .arg("--dir")
-        .arg(dir)
+        .arg("--uri")
+        .arg(dir.join("vaultemort.json"))
         .args(["get", "/app/KEY"])
         .spawn()
         .unwrap();
     thread::sleep(Duration::from_millis(500));
-    kill(Pid::from_raw(reader.id() as i32), Signal::SIGTERM).unwrap();
-    thread::sleep(Duration::from_secs(2));
-    let status = reader.try_wait().unwrap();
-    reader.kill().ok();
+    assert!(reader.try_wait().unwrap().is_none());
 
-    assert_eq!(
-        status.and_then(|status| status.signal()),
-        Some(Signal::SIGTERM as i32)
-    );
+    kill(Pid::from_raw(reader.id() as i32), Signal::SIGTERM).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while reader.try_wait().unwrap().is_none() && std::time::Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    reader.kill().ok();
+    let status = reader.wait().unwrap();
+
+    assert_eq!(status.signal(), Some(Signal::SIGTERM as i32));
 }

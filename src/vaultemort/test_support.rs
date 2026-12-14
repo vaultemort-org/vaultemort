@@ -1,20 +1,16 @@
 use crate::{
-    NetworkConfig, PublishError, UsecaseError,
+    NetworkConfig, Storage, SyncOptions, UsecaseError,
     usecases::{
         add_admin, generate_admin, get_secret,
         publish_vault::{self, Operation, Publication},
     },
-    utils::{error::Rejection, identity, storage},
+    utils::{error::Rejection, identity},
 };
-use std::{
-    path::{Path, PathBuf},
-    time::Duration,
-};
-use tokio_util::sync::CancellationToken;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone)]
 pub(crate) struct TestVault {
-    pub directory: PathBuf,
+    pub vault_file: PathBuf,
     pub network: NetworkConfig,
     pub token: Option<String>,
 }
@@ -40,7 +36,7 @@ pub(crate) fn root(directory: &Path) -> TestVault {
     .expect("expected a node identity");
 
     TestVault {
-        directory: directory.to_owned(),
+        vault_file: directory.join("vaultemort.json"),
         token: Some(identity::token(&admin)),
         network: NetworkConfig {
             mdns: false,
@@ -71,12 +67,11 @@ pub(crate) fn new_signer(state: &TestVault) -> Signer {
 
 pub(crate) async fn publish(state: &TestVault, operations: Vec<Operation>) -> Publication {
     match publish_vault::publish_vault_usecase(publish_vault::RawParams {
-        directory: state.directory.clone(),
+        storage: Storage::file(&state.vault_file),
         token: state.token.clone(),
-        network: state.network.clone(),
+        sync: SyncOptions::new(state.network.clone()),
         operations,
         confirm: false,
-        report: |_| {},
         expected_version: None,
     })
     .await
@@ -87,39 +82,11 @@ pub(crate) async fn publish(state: &TestVault, operations: Vec<Operation>) -> Pu
     }
 }
 
-pub(crate) async fn publish_pending(state: &TestVault, operations: Vec<Operation>) -> u64 {
-    let replica = storage::lock(&state.directory).unwrap();
-    let busy_mesh_session = storage::try_lease(&replica, "mesh.lock").unwrap().unwrap();
-    drop(replica);
-
-    let mut state = state.clone();
-    state.network.check_timeout = Duration::ZERO;
-    let result = publish_vault::publish_vault_usecase(publish_vault::RawParams {
-        directory: state.directory,
-        token: state.token,
-        network: state.network,
-        operations,
-        confirm: false,
-        report: |_| {},
-        expected_version: None,
-    })
-    .await;
-    drop(busy_mesh_session);
-
-    let Err(UsecaseError::Failure(error)) = result else {
-        panic!("expected broadcast to fail after commit")
-    };
-    match error.downcast::<PublishError>().unwrap() {
-        PublishError::Broadcast { version, .. } => version,
-        error => panic!("{error}"),
-    }
-}
-
 pub(crate) async fn enroll(root: &TestVault, id: &str) {
     let params = add_admin::RawParams {
-        directory: root.directory.clone(),
+        storage: Storage::file(&root.vault_file),
         token: root.token.clone(),
-        network: root.network.clone(),
+        sync: SyncOptions::new(root.network.clone()),
         id: id.to_owned(),
     };
     match add_admin::add_admin_usecase(params).await {
@@ -131,12 +98,10 @@ pub(crate) async fn enroll(root: &TestVault, id: &str) {
 
 pub(crate) async fn read(state: &TestVault, path: &str) -> Option<Vec<u8>> {
     let params = get_secret::RawParams {
-        directory: state.directory.clone(),
+        sync: SyncOptions::default(),
+        refresh: false,
+        storage: Storage::file(&state.vault_file),
         token: state.token.clone(),
-        network: state.network.clone(),
-        sync: false,
-        shutdown: CancellationToken::new(),
-        report: |_| {},
         path: path.into(),
     };
     match get_secret::get_secret_usecase(params).await {

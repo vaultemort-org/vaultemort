@@ -1,8 +1,6 @@
 use super::*;
 
-pub async fn sync_vault_usecase(
-    raw_params: RawParams<impl Fn(AgentEvent) + Sync>,
-) -> UsecaseResult {
+pub async fn sync_vault_usecase(raw_params: RawParams) -> UsecaseResult {
     let params = parse_params(raw_params).await?;
 
     sync_replica(params).await?;
@@ -11,16 +9,22 @@ pub async fn sync_vault_usecase(
 }
 
 // support
-async fn sync_replica(params: Params<impl Fn(AgentEvent) + Sync>) -> Result<()> {
+async fn sync_replica(params: Params) -> Result<()> {
     let agent = mesh::open_agent(
-        &params.directory,
+        &params.storage,
         &params.member,
         params.schedule,
-        params.network,
+        params.sync.network,
     )
     .await?;
 
-    sync_once(&params.directory, &agent, &params.shutdown, &params.report).await?;
+    sync_once(
+        &params.storage,
+        &agent,
+        &params.sync.shutdown,
+        params.sync.report.as_ref(),
+    )
+    .await?;
 
     Ok(())
 }

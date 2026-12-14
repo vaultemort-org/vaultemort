@@ -12,15 +12,15 @@ use std::{
     ffi::OsString,
     io::{self, Write},
     net::SocketAddr,
-    path::PathBuf,
     process::ExitCode,
+    sync::Arc,
     time::Duration,
 };
 use tokio::signal::unix::{SignalKind, signal};
 use tokio_util::sync::CancellationToken;
 use vaultemort::{
-    DEFAULT_PROBE_PORT, NetworkConfig, PeerTarget, UsecaseError, UsecaseResult, identity,
-    parse_peer, resolve_peers,
+    DEFAULT_PROBE_PORT, NetworkConfig, PeerTarget, Storage, SyncOptions, UsecaseError,
+    UsecaseResult, identity, parse_peer, resolve_peers,
     usecases::{
         add_admin::{RawParams as AddAdmin, add_admin_usecase},
         add_member::{RawParams as AddMember, add_member_usecase},

@@ -2,14 +2,14 @@ mod main;
 mod validator;
 
 use crate::{
-    VaultVersion,
+    Storage, SyncOptions, VaultVersion,
     repositories::{
         member, secret,
         vault::{self, Vault},
     },
 };
 use anyhow::Result;
-use std::{collections::BTreeMap, fmt, path::PathBuf};
+use std::{collections::BTreeMap, fmt};
 use validator::parse_params;
 
 pub use crate::utils::error::{Rejection as ParamError, UsecaseError};

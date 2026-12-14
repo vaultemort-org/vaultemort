@@ -2,17 +2,16 @@ mod main;
 mod validator;
 
 use crate::{
-    Member,
+    Member, Storage, SyncOptions,
     repositories::{
         application::{Application, supervise},
-        member, vault,
+        member, mesh, vault,
     },
     utils::vault as vault_utils,
 };
 use anyhow::Result;
-use std::{ffi::OsString, path::PathBuf};
+use std::ffi::OsString;
 use tokio::sync::watch;
-use tokio_util::sync::CancellationToken;
 use validator::parse_params;
 
 pub use crate::utils::error::{Rejection as ParamError, UsecaseError};

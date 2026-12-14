@@ -2,15 +2,14 @@ mod main;
 mod validator;
 
 use crate::{
-    NetworkConfig,
+    Storage, SyncOptions,
     repositories::{
         member, secret,
         vault::{self, Vault},
     },
-    utils::vault as vault_utils,
+    utils::{storage, vault as vault_utils},
 };
 use anyhow::Result;
-use std::path::PathBuf;
 use validator::parse_params;
 
 pub use crate::repositories::vault::Publication;

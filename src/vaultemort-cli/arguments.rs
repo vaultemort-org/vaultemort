@@ -3,7 +3,7 @@ use super::*;
 const EXAMPLES: &str = "\
 ENVIRONMENT:
   VAULTEMORT_TOKEN          Node token (<root_id>[.<peer_id>...].<mesh_topic_id>.<secret_key>)
-  VAULTEMORT_DIR            Local replica directory (default: /var/lib/vaultemort)
+  VAULTEMORT_URI            Replica storage (default: file:///var/lib/vaultemort/vaultemort.json)
   VAULTEMORT_PEERS          Comma-separated peers (<ID>, <ID@IP:port>, <IP>, or <IP:port>)
 
 EXAMPLES:
@@ -20,8 +20,8 @@ EXAMPLES:
   # 3. Member: sync live and supervise an application (restarts when secrets change)
   VAULTEMORT_TOKEN=<MEMBER_TOKEN> vaultemort agent /app/ -- ./my-app
 
-  # 4. CI / GitHub Actions: one-shot sync and read a single secret
-  VAULTEMORT_TOKEN=<MEMBER_TOKEN> vaultemort get --sync --peers <SEED_ID> /app/DB_URL";
+  # 4. CI / GitHub Actions: read a secret without saving a replica
+  VAULTEMORT_TOKEN=<MEMBER_TOKEN> vaultemort --uri memory:// get --peers <SEED_ID> /app/DB_URL";
 
 #[derive(Parser)]
 #[command(
@@ -32,14 +32,16 @@ EXAMPLES:
     after_long_help = EXAMPLES
 )]
 pub(super) struct Cli {
-    /// Local replica directory for vaultemort.json and .vaultemort state.
+    /// Replica storage: memory://, a local file:/// URI, or a path to a vault file.
+    /// Memory mode synchronizes with an existing peer and requires confirmation for changes.
     #[arg(
-        long,
+        long = "uri",
         global = true,
-        env = "VAULTEMORT_DIR",
-        default_value = "/var/lib/vaultemort"
+        env = "VAULTEMORT_URI",
+        default_value = "file:///var/lib/vaultemort/vaultemort.json",
+        value_parser = Storage::from_uri
     )]
-    pub dir: PathBuf,
+    pub storage: Storage,
     #[command(flatten)]
     pub network: NetworkOptions,
     #[command(subcommand)]
@@ -100,19 +102,19 @@ Examples:
     #[command(after_help = "Example:\n  vaultemort delete /app/OLD_KEY")]
     Delete { path: String },
 
-    /// List readable secret paths from the local snapshot.
+    /// List readable secret paths.
     #[command(after_help = "Example:\n  vaultemort secrets")]
     Secrets,
 
-    /// Write the exact decrypted secret bytes from the local snapshot to stdout.
+    /// Write the exact decrypted secret bytes to stdout.
     #[command(after_help = "\
 Examples:
   vaultemort get /app/DB_URL
   vaultemort get --sync --peers <SEED_ID> /app/DB_URL")]
     Get {
         /// Synchronize the local replica once with a peer before reading.
-        #[arg(long)]
-        sync: bool,
+        #[arg(long = "sync")]
+        refresh: bool,
         path: String,
     },
 
@@ -128,8 +130,13 @@ Examples:
   vaultemort agent --sync interval --interval 5m /app/ -- ./my-app
   vaultemort agent --peers 10.0.0.5,10.0.0.6 /app/ -- ./my-app")]
     Agent {
-        #[arg(long, value_enum, env = "VAULTEMORT_SYNC", default_value = "live")]
-        sync: Mode,
+        #[arg(
+            long = "sync",
+            value_enum,
+            env = "VAULTEMORT_SYNC",
+            default_value = "live"
+        )]
+        mode: Mode,
         #[arg(long, env = "VAULTEMORT_INTERVAL", value_parser = parse_duration)]
         interval: Option<Duration>,
         path: Option<String>,
@@ -180,14 +187,14 @@ pub(super) struct NetworkOptions {
     /// UDP port for dynamic IP peer probing (0 disables listening).
     #[arg(long, global = true, env = "VAULTEMORT_PROBE_PORT", default_value_t = DEFAULT_PROBE_PORT)]
     probe_port: u16,
-    /// Deadline for publish confirmation, sync checks, and broadcast handoff (e.g. 500ms, 20s, 5m).
+    /// Deadline for publish confirmation and sync checks (e.g. 500ms, 20s, 5m).
     #[arg(long, global = true, env = "VAULTEMORT_CHECK_TIMEOUT", default_value = "20s", value_parser = parse_duration)]
     check_timeout: Duration,
 }
 
 #[derive(Args)]
 pub(super) struct PublishOptions {
-    /// Broadcast without waiting for a peer, e.g. when initializing an offline vault.
+    /// Save locally and attempt broadcast without a delivery guarantee (file storage only).
     #[arg(long)]
     pub(super) no_confirm: bool,
     #[arg(long, num_args = 2, value_names = ["PATH", "VALUE"], allow_hyphen_values = true)]
@@ -213,7 +220,6 @@ pub(super) fn parse() -> (Cli, Vec<Operation>) {
     (cli, publish_operations)
 }
 
-// support
 pub(super) fn network_config(options: NetworkOptions) -> NetworkConfig {
     let (peers, probe_peers) = resolve_peers(options.peers, options.probe_port);
 
@@ -263,6 +269,7 @@ pub(super) fn publish_operations_in_argument_order(matches: &ArgMatches) -> Vec<
     operations_by_position.into_values().collect()
 }
 
+// support
 fn parse_duration(value: &str) -> Result<Duration, String> {
     let trimmed = value.trim();
     let (digits, unit) = [

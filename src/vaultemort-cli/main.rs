@@ -10,13 +10,34 @@ pub(super) async fn run(stop: &CancellationToken) -> UsecaseResult<i32> {
         return Ok(0);
     };
 
-    let directory = cli.dir;
+    let storage = cli.storage;
     let network = network_config(cli.network);
     let token = env::var("VAULTEMORT_TOKEN").ok();
 
+    if matches!(storage, Storage::Memory(_))
+        || matches!(
+            command,
+            Command::Get { refresh: true, .. }
+                | Command::Run { .. }
+                | Command::Agent { .. }
+                | Command::Sync
+        )
+    {
+        cancel_on_signal(stop)?;
+    }
+
+    let sync = SyncOptions {
+        network,
+        shutdown: stop.clone(),
+        report: Arc::new(report_agent_event),
+    };
+
     match command {
         Command::GenerateAdmin => {
-            let admin = generate_admin_usecase(GenerateAdmin { token, network })?;
+            let admin = generate_admin_usecase(GenerateAdmin {
+                token,
+                network: sync.network,
+            })?;
 
             println!(
                 "ID={}\nVAULTEMORT_TOKEN={}",
@@ -27,8 +48,8 @@ pub(super) async fn run(stop: &CancellationToken) -> UsecaseResult<i32> {
 
         Command::GenerateMemberId { add_to } => {
             let member = generate_member_id_usecase(GenerateMemberId {
-                directory,
-                network,
+                storage,
+                sync,
                 token,
                 add_to,
             })
@@ -42,7 +63,12 @@ pub(super) async fn run(stop: &CancellationToken) -> UsecaseResult<i32> {
         }
 
         Command::Admins => {
-            let admins = list_admins_usecase(ListAdmins { directory, token }).await?;
+            let admins = list_admins_usecase(ListAdmins {
+                storage,
+                token,
+                sync,
+            })
+            .await?;
 
             for id in admins {
                 println!("{id}");
@@ -50,7 +76,12 @@ pub(super) async fn run(stop: &CancellationToken) -> UsecaseResult<i32> {
         }
 
         Command::Members => {
-            let members = list_members_usecase(ListMembers { directory, token }).await?;
+            let members = list_members_usecase(ListMembers {
+                storage,
+                token,
+                sync,
+            })
+            .await?;
 
             for (path, id) in members {
                 println!("{path} {id}");
@@ -58,25 +89,24 @@ pub(super) async fn run(stop: &CancellationToken) -> UsecaseResult<i32> {
         }
 
         Command::Secrets => {
-            let paths = list_secret_paths_usecase(ListSecretPaths { directory, token }).await?;
+            let paths = list_secret_paths_usecase(ListSecretPaths {
+                storage,
+                token,
+                sync,
+            })
+            .await?;
 
             for path in paths {
                 println!("{path}");
             }
         }
 
-        Command::Get { sync, path } => {
-            if sync {
-                cancel_on_signal(stop)?;
-            }
-
+        Command::Get { refresh, path } => {
             let value = get_secret_usecase(GetSecret {
-                directory,
-                network,
-                token,
+                storage,
                 sync,
-                shutdown: stop.clone(),
-                report: report_agent_event,
+                token,
+                refresh,
                 path,
             })
             .await?;
@@ -91,14 +121,12 @@ pub(super) async fn run(stop: &CancellationToken) -> UsecaseResult<i32> {
             path,
             shell_command,
         } => {
-            cancel_on_signal(stop)?;
-
             let status = run_application_usecase(RunApplication {
-                directory,
+                storage,
+                sync,
                 token,
                 path,
                 command: vec!["/bin/sh".into(), "-c".into(), shell_command.into()],
-                shutdown: stop.clone(),
             })
             .await?;
 
@@ -106,23 +134,19 @@ pub(super) async fn run(stop: &CancellationToken) -> UsecaseResult<i32> {
         }
 
         Command::Agent {
-            sync,
+            mode,
             interval,
             path,
             command,
         } => {
-            cancel_on_signal(stop)?;
-
             let status = start_agent_usecase(StartAgent {
-                directory,
-                network,
+                storage,
+                sync,
                 token,
                 interval,
-                sync: sync.into(),
+                mode: mode.into(),
                 path,
                 command,
-                shutdown: stop.clone(),
-                report: report_agent_event,
             })
             .await?;
 
@@ -130,24 +154,20 @@ pub(super) async fn run(stop: &CancellationToken) -> UsecaseResult<i32> {
         }
 
         Command::Sync => {
-            cancel_on_signal(stop)?;
-
             sync_vault_usecase(SyncVault {
                 confirm: None,
-                directory,
-                network,
+                storage,
+                sync,
                 token,
-                shutdown: stop.clone(),
-                report: report_agent_event,
             })
             .await?;
         }
 
         Command::AddAdmin { id } => {
             let publication = add_admin_usecase(AddAdmin {
-                directory,
+                storage,
+                sync,
                 token,
-                network,
                 id,
             })
             .await?;
@@ -157,9 +177,9 @@ pub(super) async fn run(stop: &CancellationToken) -> UsecaseResult<i32> {
 
         Command::RemoveAdmin { id } => {
             let publication = remove_admin_usecase(RemoveAdmin {
-                directory,
+                storage,
+                sync,
                 token,
-                network,
                 id,
             })
             .await?;
@@ -169,9 +189,9 @@ pub(super) async fn run(stop: &CancellationToken) -> UsecaseResult<i32> {
 
         Command::AddMember { path, id } => {
             let publication = add_member_usecase(AddMember {
-                directory,
+                storage,
+                sync,
                 token,
-                network,
                 path,
                 id,
             })
@@ -182,9 +202,9 @@ pub(super) async fn run(stop: &CancellationToken) -> UsecaseResult<i32> {
 
         Command::RemoveMember { path, id } => {
             let publication = remove_member_usecase(RemoveMember {
-                directory,
+                storage,
+                sync,
                 token,
-                network,
                 path,
                 id,
             })
@@ -195,9 +215,9 @@ pub(super) async fn run(stop: &CancellationToken) -> UsecaseResult<i32> {
 
         Command::Delete { path } => {
             let publication = delete_secret_usecase(DeleteSecret {
-                directory,
+                storage,
+                sync,
                 token,
-                network,
                 path,
             })
             .await?;
@@ -208,10 +228,9 @@ pub(super) async fn run(stop: &CancellationToken) -> UsecaseResult<i32> {
         Command::Publish(options) => {
             let publication = publish_vault_usecase(PublishVault {
                 confirm: !options.no_confirm,
-                report: report_agent_event,
-                directory,
+                storage,
+                sync,
                 token,
-                network,
                 operations,
                 expected_version: None,
             })
