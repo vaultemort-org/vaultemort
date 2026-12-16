@@ -215,3 +215,32 @@ async fn udp_probe_rediscovers_a_peer_that_restarts_on_a_new_port() {
     mesh::close(client).await.unwrap();
     mesh::close(restarted).await.unwrap();
 }
+
+#[tokio::test]
+async fn older_candidate_does_not_replace_newer_pending_candidate() {
+    let topic = identity::generate_topic();
+    let config = NetworkConfig {
+        bind: vec!["127.0.0.1:0".parse().unwrap()],
+        relay: RelayMode::Disabled,
+        mdns: false,
+        dns: false,
+        probe_port: 0,
+        check_timeout: Duration::from_secs(5),
+        ..Default::default()
+    };
+
+    let mesh = mesh::open(SecretKey::generate(), &topic, &config)
+        .await
+        .unwrap();
+    let base = iroh_blobs::Hash::new(b"v1");
+    let older = iroh_blobs::Hash::new(b"v2");
+    let newer = iroh_blobs::Hash::new(b"v3");
+
+    mesh::advertise(&mesh, 10, 10, base);
+    mesh::offer_candidate(&mesh, 10, 12, newer);
+    mesh::offer_candidate(&mesh, 10, 11, older);
+
+    assert_eq!(mesh::selected(&mesh).map(|entry| entry.hash), Some(newer));
+
+    mesh::close(mesh).await.unwrap();
+}

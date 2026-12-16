@@ -814,11 +814,12 @@ fn record_candidate(
     }
 
     let mut current = state.lock().unwrap();
-    let beats_advertised = match current.advertised {
+    let best = current.candidate.or(current.advertised);
+    let should_replace = match best {
         None => true,
         Some(existing) => is_newer(incoming, existing),
     };
-    if !beats_advertised || current.candidate == Some(incoming) {
+    if !should_replace {
         return;
     }
 
