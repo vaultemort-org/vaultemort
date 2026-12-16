@@ -48,6 +48,13 @@ pub(crate) struct AcceptedVault {
     pub bytes: Vec<u8>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Acceptance {
+    Accepted(VaultVersion),
+    Stale,
+    Rejected,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct VaultVersion {
     pub admins_version: u64,

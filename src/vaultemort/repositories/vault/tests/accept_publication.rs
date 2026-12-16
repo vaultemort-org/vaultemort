@@ -17,7 +17,7 @@ mod when_the_peer_sends_the_same_bytes_as_the_file {
 
         let accepted = accept_publication(&storage, &member, &bytes, |_| {}).await?;
 
-        assert!(!accepted);
+        assert_eq!(accepted, Acceptance::Rejected);
         Ok(())
     }
 }
@@ -40,9 +40,18 @@ mod when_the_topic_or_root_differs {
 
         let member_a = member::get(a.token.as_deref())?;
         let member_b = member::get(b.token.as_deref())?;
-        assert!(!accept_publication(&storage, &member_a, &bytes_a, |_| {}).await?);
-        assert!(!accept_publication(&storage, &member_b, &bytes_a, |_| {}).await?);
-        assert!(!accept_publication(&storage, &member_a, &before, |_| {}).await?);
+        assert_eq!(
+            accept_publication(&storage, &member_a, &bytes_a, |_| {}).await?,
+            Acceptance::Rejected
+        );
+        assert_eq!(
+            accept_publication(&storage, &member_b, &bytes_a, |_| {}).await?,
+            Acceptance::Rejected
+        );
+        assert_eq!(
+            accept_publication(&storage, &member_a, &before, |_| {}).await?,
+            Acceptance::Rejected
+        );
         assert_eq!(fs::read(file)?, before);
         Ok(())
     }
@@ -87,7 +96,7 @@ mod when_the_root_revokes_an_admin {
         let accepted = accept_publication(&storage, &member, &bytes, |_| {})
             .await
             .unwrap();
-        assert!(!accepted);
+        assert_eq!(accepted, Acceptance::Rejected);
         assert_eq!(fs::read(&file).unwrap(), before);
     }
 }

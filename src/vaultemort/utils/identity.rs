@@ -59,7 +59,7 @@ pub(crate) fn topic_hex(topic: &MeshTopic) -> String {
 }
 
 pub(crate) fn gossip_topic_id(topic: &MeshTopic) -> TopicId {
-    let derived = blake3::derive_key("vaultemort-gossip-v1", &topic.0);
+    let derived = blake3::derive_key("vaultemort-gossip-v2", &topic.0);
     TopicId::from_bytes(derived)
 }
 
