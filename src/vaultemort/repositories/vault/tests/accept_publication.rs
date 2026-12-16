@@ -40,9 +40,21 @@ mod when_the_topic_or_root_differs {
 
         let member_a = member::get(a.token.as_deref())?;
         let member_b = member::get(b.token.as_deref())?;
-        assert!(accept_publication(&storage, &member_a, &bytes_a, |_| {}).await?.is_none());
-        assert!(accept_publication(&storage, &member_b, &bytes_a, |_| {}).await?.is_none());
-        assert!(accept_publication(&storage, &member_a, &before, |_| {}).await?.is_none());
+        assert!(
+            accept_publication(&storage, &member_a, &bytes_a, |_| {})
+                .await?
+                .is_none()
+        );
+        assert!(
+            accept_publication(&storage, &member_b, &bytes_a, |_| {})
+                .await?
+                .is_none()
+        );
+        assert!(
+            accept_publication(&storage, &member_a, &before, |_| {})
+                .await?
+                .is_none()
+        );
         assert_eq!(fs::read(file)?, before);
         Ok(())
     }

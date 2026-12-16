@@ -51,6 +51,7 @@ const SELECTION_BODY_BYTES: usize = 48;
 const SELECTION_MAC_BYTES: usize = 32;
 const SELECTION_FRAME_BYTES: usize = SELECTION_BODY_BYTES + SELECTION_MAC_BYTES;
 const MAX_FUTURE_SKEW: Duration = Duration::from_secs(10 * 60);
+const MAX_RECONNECT_DELAY: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Selection {
@@ -691,11 +692,11 @@ pub(crate) async fn reconnect_if_due(peers: &mut Peers, mesh: &mut Mesh) -> Resu
         return Ok(());
     }
 
-    peers.delay = (peers.delay * 2).min(Duration::from_secs(60));
+    peers.delay = (peers.delay * 2).min(MAX_RECONNECT_DELAY);
     peers.next_attempt = Instant::now() + peers.delay;
 
     #[cfg(not(target_arch = "wasm32"))]
-    if mesh.peers.is_empty() && !mesh.probe_peers.is_empty() {
+    if !mesh.probe_peers.is_empty() {
         for peer in probe_peers(&mesh.probe_peers, &mesh.vault_id).await {
             add_peer(mesh, peer);
         }

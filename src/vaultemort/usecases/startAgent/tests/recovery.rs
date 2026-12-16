@@ -191,7 +191,11 @@ mod when_root_reconnects_with_an_older_vault {
     async fn it_keeps_the_admins_newer_changes() -> Result<()> {
         let dir = tempdir()?;
         let owner = root(&dir.path().join("root"));
-        publish(&owner, vec![Operation::Set("/KEY".into(), "initial".into())]).await;
+        publish(
+            &owner,
+            vec![Operation::Set("/KEY".into(), "initial".into())],
+        )
+        .await;
         let admin = new_signer(&owner);
         enroll(&owner, &admin.id).await;
 
@@ -223,15 +227,16 @@ mod when_root_reconnects_with_an_older_vault {
         let _cancel_admin = admin_stop.clone().drop_guard();
         let (admin_addr_tx, mut admin_addrs) = mpsc::unbounded_channel();
         let (admin_retry_tx, mut admin_retries) = mpsc::unbounded_channel();
-        let admin_params = agent_request(&admin_vault, admin_stop.clone(), move |event| match event {
-            AgentEvent::Listening { address, .. } => {
-                let _ = admin_addr_tx.send(address);
-            }
-            AgentEvent::Retry(reason) => {
-                let _ = admin_retry_tx.send(reason);
-            }
-            _ => (),
-        });
+        let admin_params =
+            agent_request(&admin_vault, admin_stop.clone(), move |event| match event {
+                AgentEvent::Listening { address, .. } => {
+                    let _ = admin_addr_tx.send(address);
+                }
+                AgentEvent::Retry(reason) => {
+                    let _ = admin_retry_tx.send(reason);
+                }
+                _ => (),
+            });
         let admin_agent = spawn(start_agent_usecase(admin_params));
         let admin_addr = timeout(Duration::from_secs(10), admin_addrs.recv())
             .await?
