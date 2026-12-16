@@ -315,7 +315,7 @@ async fn open_mesh(topic: &MeshTopic) -> anyhow::Result<Mesh> {
 fn select_without_content(mesh: &Mesh, bytes: &[u8]) -> Hash {
     let signed: crate::SignedVault = serde_json::from_slice(bytes).unwrap();
     let hash = Hash::new(bytes);
-    net::select(
+    net::advertise(
         mesh,
         signed.content.admins_version,
         signed.content.version,

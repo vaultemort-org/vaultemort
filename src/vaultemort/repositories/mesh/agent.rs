@@ -296,6 +296,9 @@ pub(super) async fn watch_document(
             }
             Some(result) = tracker.recovery.join_next(), if !tracker.recovery.is_empty() => {
                 if let Ok(Err(error)) = result {
+                    if let Some(hash) = tracker.downloading.take() {
+                        net::reject_candidate(mesh, hash);
+                    }
                     report(AgentEvent::Retry(format!("blob recovery: {error}")));
                     continue;
                 }

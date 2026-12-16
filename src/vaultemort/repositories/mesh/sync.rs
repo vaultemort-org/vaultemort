@@ -79,6 +79,10 @@ pub(super) async fn check_selected(
         && *previous == hash
         && *base == revision
     {
+        if !accepted {
+            net::reject_candidate(mesh, hash);
+        }
+
         return Ok(accepted.then_some(hash));
     }
 
@@ -87,22 +91,26 @@ pub(super) async fn check_selected(
         return Ok(None);
     };
 
-    let accepted = accept_publication(storage, member, &bytes, report).await?;
-    if let Some(version) = accepted {
-        net::confirm_selection(
-            mesh,
-            Selection {
-                admins_version: version.admins_version,
-                version: version.version,
-                hash,
-            },
-        );
-    } else {
-        net::reject_candidate(mesh, hash);
+    match accept_publication(storage, member, &bytes, report).await? {
+        Acceptance::Accepted(version) => {
+            net::confirm_selection(
+                mesh,
+                Selection {
+                    admins_version: version.admins_version,
+                    version: version.version,
+                    hash,
+                },
+            );
+            tracker.checked = Some((hash, revision, true));
+            Ok(Some(hash))
+        }
+        Acceptance::Stale => Ok(None),
+        Acceptance::Rejected => {
+            net::reject_candidate(mesh, hash);
+            tracker.checked = Some((hash, revision, false));
+            Ok(None)
+        }
     }
-
-    tracker.checked = Some((hash, revision, accepted.is_some()));
-    Ok(accepted.map(|_| hash))
 }
 
 // support

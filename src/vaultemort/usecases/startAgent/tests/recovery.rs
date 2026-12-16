@@ -16,7 +16,7 @@ mod when_restarting_with_a_missing_blob {
         };
 
         let peer = TestPeer::start(&owner.topic).await?;
-        peer.select(
+        peer.advertise(
             publication.admins_version,
             publication.version,
             Hash::new(&bytes),
@@ -65,16 +65,16 @@ mod when_a_publisher_returns {
             ..owner.clone()
         };
         let initial = fs::read(&file)?;
-        assert!(
+        assert!(matches!(
             accept_publication(
                 &Storage::file(&offline.vault_file),
                 &member,
                 &initial,
                 |_| {}
             )
-            .await?
-            .is_some()
-        );
+            .await?,
+            crate::repositories::vault::Acceptance::Accepted(_)
+        ));
         publish(
             &offline,
             vec![Operation::Set("/KEY".into(), "stale".into())],
@@ -169,13 +169,68 @@ mod when_a_peer_is_missing_its_selected_blob {
         )
         .await;
         let peer = TestPeer::start(&owner.topic).await?;
-        peer.select(original.admins_version, original.version, original.hash);
+        peer.advertise(original.admins_version, original.version, original.hash);
 
         let stop = CancellationToken::new();
         let _cancel = stop.clone().drop_guard();
         let agent = start_replica(&writer, &stop, peer.addr());
 
         wait_for_publication(&peer, edit.hash).await?;
+
+        stop.cancel();
+        assert_eq!(agent.await??, 0);
+        peer.shutdown().await?;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn it_recovers_a_newer_peer_vault_after_its_blob_arrives() -> Result<()> {
+        let dir = tempdir()?;
+        let writer = root(dir.path());
+        let owner = identity::parse_token(writer.token.as_deref())?;
+        publish(&writer, vec![Operation::Set("/KEY".into(), "older".into())]).await;
+        let older_bytes = fs::read(&writer.vault_file)?;
+
+        let newer_publication =
+            publish(&writer, vec![Operation::Set("/KEY".into(), "newer".into())]).await;
+        let newer_bytes = fs::read(&writer.vault_file)?;
+
+        let reader = TestVault {
+            vault_file: dir.path().join("reader").join("vaultemort.json"),
+            ..writer.clone()
+        };
+        assert!(matches!(
+            accept_publication(
+                &Storage::file(&reader.vault_file),
+                &owner,
+                &older_bytes,
+                |_| {},
+            )
+            .await?,
+            crate::repositories::vault::Acceptance::Accepted(_)
+        ));
+
+        let peer = TestPeer::start(&owner.topic).await?;
+        peer.advertise(
+            newer_publication.admins_version,
+            newer_publication.version,
+            newer_publication.hash,
+        );
+
+        let stop = CancellationToken::new();
+        let _cancel = stop.clone().drop_guard();
+        let agent = start_with_missing_blob(&reader, &stop, peer.addr()).await?;
+
+        assert_eq!(fs::read(&reader.vault_file)?, older_bytes);
+
+        peer.add_blob(&newer_bytes).await?;
+        timeout(Duration::from_secs(15), async {
+            while fs::read(&reader.vault_file).ok().as_ref() != Some(&newer_bytes) {
+                sleep(Duration::from_millis(40)).await;
+            }
+        })
+        .await
+        .context("reader did not adopt newer vault after blob arrived")?;
 
         stop.cancel();
         assert_eq!(agent.await??, 0);
@@ -205,16 +260,16 @@ mod when_root_reconnects_with_an_older_vault {
             ..admin.state.clone()
         };
         let admin_member = identity::parse_token(admin_vault.token.as_deref())?;
-        assert!(
+        assert!(matches!(
             accept_publication(
                 &Storage::file(&admin_vault.vault_file),
                 &admin_member,
                 &initial_bytes,
                 |_| {},
             )
-            .await?
-            .is_some()
-        );
+            .await?,
+            crate::repositories::vault::Acceptance::Accepted(_)
+        ));
 
         publish(
             &admin_vault,
@@ -241,9 +296,6 @@ mod when_root_reconnects_with_an_older_vault {
         let admin_addr = timeout(Duration::from_secs(10), admin_addrs.recv())
             .await?
             .context("admin agent did not start")?;
-
-        // Let the admin advertise its vault first, then reconnect root later with its stale file.
-        sleep(Duration::from_millis(700)).await;
 
         let root_stop = CancellationToken::new();
         let _cancel_root = root_stop.clone().drop_guard();

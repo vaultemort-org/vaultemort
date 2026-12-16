@@ -2,7 +2,7 @@ mod agent;
 mod broadcast;
 mod sync;
 
-use super::vault::{accept_publication, read_accepted, supersedes};
+use super::vault::{Acceptance, accept_publication, read_accepted, supersedes};
 use crate::{
     Member, Storage,
     utils::{

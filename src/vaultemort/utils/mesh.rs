@@ -50,7 +50,7 @@ pub const DEFAULT_PROBE_PORT: u16 = 11204;
 const SELECTION_BODY_BYTES: usize = 48;
 const SELECTION_MAC_BYTES: usize = 32;
 const SELECTION_FRAME_BYTES: usize = SELECTION_BODY_BYTES + SELECTION_MAC_BYTES;
-const MAX_FUTURE_SKEW: Duration = Duration::from_secs(10 * 60);
+const MAX_VERSION_SKEW: Duration = Duration::from_secs(10 * 60);
 const MAX_RECONNECT_DELAY: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -351,7 +351,7 @@ impl ProtocolHandler for AcceptedRevision {
 }
 
 fn sync_protocol(vault_id: &str) -> String {
-    format!("vaultemort/sync/1/{vault_id}")
+    format!("vaultemort/sync/2/{vault_id}")
 }
 
 fn confirmation_protocol(vault_id: &str) -> String {
@@ -421,9 +421,9 @@ impl TestPeer {
         Ok(bytes.to_vec())
     }
 
-    pub(crate) fn select(&self, admins_version: u64, version: u64, hash: Hash) {
-        advertise_local(
-            &self.mesh.selection,
+    pub(crate) fn advertise(&self, admins_version: u64, version: u64, hash: Hash) {
+        confirm_selection(
+            &self.mesh,
             Selection {
                 admins_version,
                 version,
@@ -445,7 +445,7 @@ impl TestPeer {
             version,
             hash,
         };
-        advertise_local(&self.mesh.selection, next);
+        confirm_selection(&self.mesh, next);
         let payload = encode_selection(next, &self.mesh.sync_key).to_vec();
         let _ = self.mesh.gossip_sender.broadcast(payload.into()).await;
         Ok(hash)
@@ -461,9 +461,9 @@ impl TestPeer {
 }
 
 #[cfg(test)]
-pub(crate) fn select(mesh: &Mesh, admins_version: u64, version: u64, hash: Hash) {
-    advertise_local(
-        &mesh.selection,
+pub(crate) fn advertise(mesh: &Mesh, admins_version: u64, version: u64, hash: Hash) {
+    confirm_selection(
+        mesh,
         Selection {
             admins_version,
             version,
@@ -511,9 +511,9 @@ pub(crate) fn address(mesh: &Mesh) -> EndpointAddr {
     mesh.router.endpoint().addr()
 }
 
-pub(crate) fn add_peer(mesh: &mut Mesh, peer: EndpointAddr) {
+pub(crate) fn add_peer(mesh: &mut Mesh, peer: EndpointAddr) -> bool {
     if peer.id == address(mesh).id {
-        return;
+        return false;
     }
 
     let known = mesh
@@ -521,8 +521,11 @@ pub(crate) fn add_peer(mesh: &mut Mesh, peer: EndpointAddr) {
         .entry(peer.id)
         .or_insert_with(|| EndpointAddr::new(peer.id));
 
+    let before = known.addrs.len();
     known.addrs.extend(peer.addrs);
+    let added = known.addrs.len() > before;
     mesh.lookup.add_endpoint_info(known.clone());
+    added
 }
 
 pub(crate) async fn connect(mesh: &Mesh) -> Result<()> {
@@ -562,7 +565,7 @@ pub(crate) async fn publish(
         version,
         hash,
     };
-    advertise_local(&mesh.selection, next);
+    confirm_selection(mesh, next);
 
     let peer_ids: Vec<EndpointId> = mesh.peers.keys().copied().collect();
     if !peer_ids.is_empty() {
@@ -696,9 +699,11 @@ pub(crate) async fn reconnect_if_due(peers: &mut Peers, mesh: &mut Mesh) -> Resu
     peers.next_attempt = Instant::now() + peers.delay;
 
     #[cfg(not(target_arch = "wasm32"))]
-    if !mesh.probe_peers.is_empty() {
-        for peer in probe_peers(&mesh.probe_peers, &mesh.vault_id).await {
-            add_peer(mesh, peer);
+    for peer in probe_peers(&mesh.probe_peers, &mesh.vault_id).await {
+        let id = peer.id;
+        if add_peer(mesh, peer) {
+            // Allow an immediate sync to the newly discovered port even if an old dial is still timing out.
+            mesh.in_flight.lock().unwrap().remove(&id);
         }
     }
 
@@ -797,30 +802,23 @@ fn spawn_gossip_listener(
     })
 }
 
-fn advertise_local(state: &Arc<StdMutex<SelectionState>>, next: Selection) {
-    let mut current = state.lock().unwrap();
-    current.advertised = Some(next);
-    current.candidate = None;
-}
-
 fn record_candidate(
     state: &Arc<StdMutex<SelectionState>>,
     incoming: Selection,
     events: &mpsc::UnboundedSender<MeshEvent>,
     from: Option<EndpointId>,
 ) {
-    let max_allowed = now_secs().saturating_add(MAX_FUTURE_SKEW.as_secs());
+    let max_allowed = now_secs().saturating_add(MAX_VERSION_SKEW.as_secs());
     if incoming.admins_version > max_allowed || incoming.version > max_allowed {
         return;
     }
 
     let mut current = state.lock().unwrap();
-    let best = current.candidate.or(current.advertised);
-    let should_replace = match best {
+    let beats_advertised = match current.advertised {
         None => true,
         Some(existing) => is_newer(incoming, existing),
     };
-    if !should_replace {
+    if !beats_advertised || current.candidate == Some(incoming) {
         return;
     }
 

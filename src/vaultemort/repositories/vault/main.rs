@@ -215,17 +215,17 @@ pub(crate) async fn accept_publication(
     member: &Member,
     bytes: &[u8],
     report: impl Fn(String),
-) -> Result<Option<VaultVersion>> {
+) -> Result<Acceptance> {
     let snapshot = storage::read(storage).await?;
 
     if !matches_topic(&snapshot, &member.topic)? {
         report("publication belongs to another vault".to_owned());
-        return Ok(None);
+        return Ok(Acceptance::Rejected);
     }
 
     let Ok(candidate) = vault_utils::verify(bytes, &identity::vault_id(member), member.root) else {
         report("invalid signed publication for this replica".to_owned());
-        return Ok(None);
+        return Ok(Acceptance::Rejected);
     };
 
     let candidate_version = VaultVersion {
@@ -234,7 +234,7 @@ pub(crate) async fn accept_publication(
     };
 
     if snapshot.bytes.as_deref() == Some(bytes) {
-        return Ok(Some(candidate_version));
+        return Ok(Acceptance::Accepted(candidate_version));
     }
 
     // Adopt the selected JSON encoding only when the entire signed vault matches.
@@ -245,14 +245,14 @@ pub(crate) async fn accept_publication(
         report(
             "the selected publication is older or conflicts with the accepted version".to_owned(),
         );
-        return Ok(None);
+        return Ok(Acceptance::Rejected);
     }
 
     match storage::write(storage, &snapshot, bytes.to_vec()).await {
-        Ok(()) => Ok(Some(candidate_version)),
+        Ok(()) => Ok(Acceptance::Accepted(candidate_version)),
         Err(error) if is_stale(&error) => {
             report("the local vault changed while accepting a publication".to_owned());
-            Ok(None)
+            Ok(Acceptance::Stale)
         }
         Err(error) => Err(error),
     }
