@@ -11,11 +11,17 @@ mod when_the_encoding_differs {
         let member = identity::parse_token(root.token.as_deref())?;
         publish(&root, vec![]).await;
         let local = fs::read(&root.vault_file)?;
-        let different_encoding =
-            serde_json::to_vec_pretty(&serde_json::from_slice::<crate::SignedVault>(&local)?)?;
+        let signed: crate::SignedVault = serde_json::from_slice(&local)?;
+        let different_encoding = serde_json::to_vec_pretty(&signed)?;
         let mesh = open_mesh(&member.topic).await?;
         let selected = Hash::new(&different_encoding);
-        net::publish(&mesh, different_encoding.clone()).await?;
+        net::publish(
+            &mesh,
+            signed.content.admins_version,
+            signed.content.version,
+            different_encoding.clone(),
+        )
+        .await?;
         let mut tracker = PublicationTracker::default();
 
         let published = publish_newer_local_vault(&storage, &member, &mesh).await?;
@@ -27,7 +33,7 @@ mod when_the_encoding_differs {
         assert_eq!(accepted, Some(selected));
         assert_eq!(fs::read(&root.vault_file)?, different_encoding);
         assert!(!published_again);
-        assert_eq!(net::selected_hash(&mesh).await?, Some(selected));
+        assert_eq!(net::selected(&mesh).map(|entry| entry.hash), Some(selected));
         net::close(mesh).await
     }
 }
@@ -48,7 +54,10 @@ mod when_the_document_is_empty {
         let published = publish_newer_local_vault(&storage, &member, &mesh).await?;
 
         assert!(published);
-        assert_eq!(net::selected_hash(&mesh).await?, Some(Hash::new(&local)));
+        assert_eq!(
+            net::selected(&mesh).map(|entry| entry.hash),
+            Some(Hash::new(&local))
+        );
         net::close(mesh).await
     }
 }
@@ -71,8 +80,8 @@ mod when_several_edits_were_made_offline {
         let published = publish_newer_local_vault(&storage, &member, &mesh).await?;
 
         assert!(published);
-        let selected = net::selected_hash(&mesh)
-            .await?
+        let selected = net::selected(&mesh)
+            .map(|entry| entry.hash)
             .expect("the new publication");
         assert_eq!(net::content(&mesh, selected).await, Some(local));
         net::close(mesh).await
@@ -96,7 +105,7 @@ mod when_the_peer_selected_newer_admins {
 
             assert!(!published);
             assert_eq!(
-                net::selected_hash(&scenario.mesh).await?,
+                net::selected(&scenario.mesh).map(|entry| entry.hash),
                 Some(scenario.selected)
             );
             net::close(scenario.mesh).await
@@ -118,7 +127,7 @@ mod when_the_peer_selected_newer_admins {
 
             assert!(!published);
             assert_eq!(
-                net::selected_hash(&scenario.mesh).await?,
+                net::selected(&scenario.mesh).map(|entry| entry.hash),
                 Some(scenario.selected)
             );
             net::close(scenario.mesh).await
@@ -179,20 +188,70 @@ mod when_the_peer_is_behind {
         let root = root(dir.path());
         let storage = Storage::file(&root.vault_file);
         let member = identity::parse_token(root.token.as_deref())?;
-        publish(&root, vec![]).await;
+        let older_publication = publish(&root, vec![]).await;
         let older = fs::read(&root.vault_file)?;
         publish(&root, vec![Operation::Set("/KEY".into(), "newer".into())]).await;
         let newer = fs::read(&root.vault_file)?;
         let mesh = open_mesh(&member.topic).await?;
-        net::publish(&mesh, older).await?;
+        net::publish(
+            &mesh,
+            older_publication.admins_version,
+            older_publication.version,
+            older,
+        )
+        .await?;
 
         let published = publish_newer_local_vault(&storage, &member, &mesh).await?;
 
         assert!(published);
-        let selected = net::selected_hash(&mesh)
-            .await?
+        let selected = net::selected(&mesh)
+            .map(|entry| entry.hash)
             .expect("the republished vault");
         assert_eq!(net::content(&mesh, selected).await, Some(newer));
+        net::close(mesh).await
+    }
+}
+
+mod when_a_candidate_claims_a_higher_version_for_an_older_vault {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn it_rejects_the_candidate_and_preserves_the_verified_selection() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = root(dir.path());
+        let storage = Storage::file(&root.vault_file);
+        let member = identity::parse_token(root.token.as_deref())?;
+        publish(&root, vec![]).await;
+        let older = fs::read(&root.vault_file)?;
+        let newer_publication =
+            publish(&root, vec![Operation::Set("/KEY".into(), "newer".into())]).await;
+        let newer = fs::read(&root.vault_file)?;
+
+        let mesh = open_mesh(&member.topic).await?;
+        net::publish(
+            &mesh,
+            newer_publication.admins_version,
+            newer_publication.version,
+            newer,
+        )
+        .await?;
+
+        net::restore_content(&mesh, &older).await?;
+        net::offer_candidate(
+            &mesh,
+            newer_publication.admins_version + 1,
+            newer_publication.version + 1,
+            Hash::new(&older),
+        );
+
+        let mut tracker = PublicationTracker::default();
+        let accepted = check_selected(&mut tracker, &storage, &member, &mesh, |_| {}).await?;
+
+        assert_eq!(accepted, None);
+        assert_eq!(
+            net::selected(&mesh).map(|entry| entry.hash),
+            Some(newer_publication.hash)
+        );
         net::close(mesh).await
     }
 }
@@ -254,7 +313,13 @@ async fn open_mesh(topic: &MeshTopic) -> anyhow::Result<Mesh> {
 }
 
 fn select_without_content(mesh: &Mesh, bytes: &[u8]) -> Hash {
+    let signed: crate::SignedVault = serde_json::from_slice(bytes).unwrap();
     let hash = Hash::new(bytes);
-    net::select_hash(mesh, hash);
+    net::select(
+        mesh,
+        signed.content.admins_version,
+        signed.content.version,
+        hash,
+    );
     hash
 }

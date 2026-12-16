@@ -47,15 +47,22 @@ const PROBE_RESPONSE_PREFIX: &[u8] = b"vaultemort:peer:v1:";
 const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
 pub const DEFAULT_PROBE_PORT: u16 = 11204;
 
-const SELECTION_BODY_BYTES: usize = 40;
+const SELECTION_BODY_BYTES: usize = 48;
 const SELECTION_MAC_BYTES: usize = 32;
 const SELECTION_FRAME_BYTES: usize = SELECTION_BODY_BYTES + SELECTION_MAC_BYTES;
 const MAX_FUTURE_SKEW: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Selection {
-    timestamp: u64,
-    hash: Hash,
+pub(crate) struct Selection {
+    pub admins_version: u64,
+    pub version: u64,
+    pub hash: Hash,
+}
+
+#[derive(Default, Debug)]
+struct SelectionState {
+    advertised: Option<Selection>,
+    candidate: Option<Selection>,
 }
 
 #[derive(Debug)]
@@ -158,7 +165,7 @@ pub(crate) struct Mesh {
     pub accepted: watch::Sender<Option<Hash>>,
     pub events: mpsc::UnboundedReceiver<MeshEvent>,
     events_sender: mpsc::UnboundedSender<MeshEvent>,
-    selection: Arc<StdMutex<Option<Selection>>>,
+    selection: Arc<StdMutex<SelectionState>>,
     sync_key: [u8; 32],
     in_flight: Arc<StdMutex<HashSet<EndpointId>>>,
     sync_timeout: Duration,
@@ -220,7 +227,7 @@ pub(crate) async fn open(
 
     let vault_id = identity::topic_vault_id(topic);
     let sync_key = identity::topic_sync_key(topic);
-    let selection = Arc::new(StdMutex::new(None));
+    let selection = Arc::new(StdMutex::new(SelectionState::default()));
     let (events_sender, events) = mpsc::unbounded_channel();
     let gossip_task = spawn_gossip_listener(
         gossip_receiver,
@@ -276,7 +283,7 @@ pub(crate) async fn open(
 
 #[derive(Debug)]
 struct VaultSync {
-    selection: Arc<StdMutex<Option<Selection>>>,
+    selection: Arc<StdMutex<SelectionState>>,
     sync_key: [u8; 32],
     events: mpsc::UnboundedSender<MeshEvent>,
 }
@@ -298,7 +305,7 @@ impl ProtocolHandler for VaultSync {
             }
         };
 
-        let current = *self.selection.lock().unwrap();
+        let current = self.selection.lock().unwrap().advertised;
         write_selection(&mut send, current, &self.sync_key)
             .await
             .map_err(|error| AcceptError::from_err(std::io::Error::other(error)))?;
@@ -306,7 +313,7 @@ impl ProtocolHandler for VaultSync {
         let _ = send.stopped().await;
 
         if let Some(incoming) = incoming {
-            merge_selection(&self.selection, incoming, &self.events, Some(peer));
+            record_candidate(&self.selection, incoming, &self.events, Some(peer));
         }
 
         let _ = self.events.send(MeshEvent::Synced {
@@ -413,21 +420,38 @@ impl TestPeer {
         Ok(bytes.to_vec())
     }
 
-    pub(crate) fn select_hash(&self, hash: Hash) {
-        select_local(&self.mesh.selection, hash);
+    pub(crate) fn select(&self, admins_version: u64, version: u64, hash: Hash) {
+        advertise_local(
+            &self.mesh.selection,
+            Selection {
+                admins_version,
+                version,
+                hash,
+            },
+        );
     }
 
-    pub(crate) async fn publish_bytes(&self, bytes: Vec<u8>) -> Result<Hash> {
+    pub(crate) async fn publish_bytes(
+        &self,
+        admins_version: u64,
+        version: u64,
+        bytes: Vec<u8>,
+    ) -> Result<Hash> {
         let hash = Hash::new(&bytes);
         self.add_blob(&bytes).await?;
-        let next = select_local(&self.mesh.selection, hash);
+        let next = Selection {
+            admins_version,
+            version,
+            hash,
+        };
+        advertise_local(&self.mesh.selection, next);
         let payload = encode_selection(next, &self.mesh.sync_key).to_vec();
         let _ = self.mesh.gossip_sender.broadcast(payload.into()).await;
         Ok(hash)
     }
 
     pub(crate) fn selected_hash(&self) -> Option<Hash> {
-        self.mesh.selection.lock().unwrap().map(|entry| entry.hash)
+        selected(&self.mesh).map(|entry| entry.hash)
     }
 
     pub(crate) async fn shutdown(self) -> Result<()> {
@@ -436,8 +460,29 @@ impl TestPeer {
 }
 
 #[cfg(test)]
-pub(crate) fn select_hash(mesh: &Mesh, hash: Hash) {
-    select_local(&mesh.selection, hash);
+pub(crate) fn select(mesh: &Mesh, admins_version: u64, version: u64, hash: Hash) {
+    advertise_local(
+        &mesh.selection,
+        Selection {
+            admins_version,
+            version,
+            hash,
+        },
+    );
+}
+
+#[cfg(test)]
+pub(crate) fn offer_candidate(mesh: &Mesh, admins_version: u64, version: u64, hash: Hash) {
+    record_candidate(
+        &mesh.selection,
+        Selection {
+            admins_version,
+            version,
+            hash,
+        },
+        &mesh.events_sender,
+        None,
+    );
 }
 
 pub(crate) fn wait_for_confirmation(
@@ -499,14 +544,25 @@ pub(crate) async fn sync_peer(mesh: &Mesh, peer: EndpointAddr) -> Result<()> {
     Ok(())
 }
 
-pub(crate) async fn publish(mesh: &Mesh, bytes: Vec<u8>) -> Result<()> {
+pub(crate) async fn publish(
+    mesh: &Mesh,
+    admins_version: u64,
+    version: u64,
+    bytes: Vec<u8>,
+) -> Result<()> {
     let hash = Hash::new(&bytes);
     mesh.blobs
         .add_slice(&bytes)
         .with_named_tag(b"vaultemort-vault")
         .await?;
 
-    let next = select_local(&mesh.selection, hash);
+    let next = Selection {
+        admins_version,
+        version,
+        hash,
+    };
+    advertise_local(&mesh.selection, next);
+
     let peer_ids: Vec<EndpointId> = mesh.peers.keys().copied().collect();
     if !peer_ids.is_empty() {
         let _ = mesh.gossip_sender.join_peers(peer_ids).await;
@@ -522,9 +578,35 @@ pub(crate) async fn publish(mesh: &Mesh, bytes: Vec<u8>) -> Result<()> {
     Ok(())
 }
 
-pub(crate) async fn selected_hash(mesh: &Mesh) -> Result<Option<Hash>> {
-    let hash = mesh.selection.lock().unwrap().map(|entry| entry.hash);
-    Ok(hash)
+pub(crate) fn selected(mesh: &Mesh) -> Option<Selection> {
+    let state = mesh.selection.lock().unwrap();
+    state.candidate.or(state.advertised)
+}
+
+pub(crate) fn confirm_selection(mesh: &Mesh, verified: Selection) {
+    let mut state = mesh.selection.lock().unwrap();
+
+    let replaces_advertised = match state.advertised {
+        None => true,
+        Some(existing) => is_newer(verified, existing),
+    };
+    if replaces_advertised {
+        state.advertised = Some(verified);
+    }
+
+    let clears_candidate = state
+        .candidate
+        .is_some_and(|pending| pending.hash == verified.hash || !is_newer(pending, verified));
+    if clears_candidate {
+        state.candidate = None;
+    }
+}
+
+pub(crate) fn reject_candidate(mesh: &Mesh, hash: Hash) {
+    let mut state = mesh.selection.lock().unwrap();
+    if state.candidate.is_some_and(|pending| pending.hash == hash) {
+        state.candidate = None;
+    }
 }
 
 pub(crate) async fn content(mesh: &Mesh, hash: Hash) -> Option<Vec<u8>> {
@@ -667,7 +749,7 @@ async fn exchange_selection(
     endpoint: &Endpoint,
     peer: EndpointAddr,
     protocol: &str,
-    selection: &Arc<StdMutex<Option<Selection>>>,
+    selection: &Arc<StdMutex<SelectionState>>,
     sync_key: &[u8; 32],
     events: &mpsc::UnboundedSender<MeshEvent>,
 ) -> Result<()> {
@@ -675,13 +757,13 @@ async fn exchange_selection(
     let connection = endpoint.connect(peer, protocol.as_bytes()).await?;
     let (mut send, mut recv) = connection.open_bi().await?;
 
-    let current = *selection.lock().unwrap();
+    let current = selection.lock().unwrap().advertised;
     write_selection(&mut send, current, sync_key).await?;
     let _ = send.finish();
 
     let incoming = read_selection(&mut recv, sync_key).await?;
     if let Some(incoming) = incoming {
-        merge_selection(selection, incoming, events, Some(peer_id));
+        record_candidate(selection, incoming, events, Some(peer_id));
     }
 
     connection.close(0u32.into(), b"done");
@@ -691,7 +773,7 @@ async fn exchange_selection(
 
 fn spawn_gossip_listener(
     mut receiver: GossipReceiver,
-    selection: Arc<StdMutex<Option<Selection>>>,
+    selection: Arc<StdMutex<SelectionState>>,
     sync_key: [u8; 32],
     events: mpsc::UnboundedSender<MeshEvent>,
 ) -> JoinHandle<()> {
@@ -703,7 +785,7 @@ fn spawn_gossip_listener(
                         continue;
                     };
 
-                    merge_selection(&selection, incoming, &events, Some(message.delivered_from));
+                    record_candidate(&selection, incoming, &events, Some(message.delivered_from));
                 }
                 Ok(GossipEvent::NeighborUp(peer)) => {
                     let _ = events.send(MeshEvent::NeighborUp(peer));
@@ -714,31 +796,26 @@ fn spawn_gossip_listener(
     })
 }
 
-fn select_local(state: &Arc<StdMutex<Option<Selection>>>, hash: Hash) -> Selection {
-    let now = now_nanos();
-
+fn advertise_local(state: &Arc<StdMutex<SelectionState>>, next: Selection) {
     let mut current = state.lock().unwrap();
-    let previous = current.map(|entry| entry.timestamp).unwrap_or(0);
-    let timestamp = now.max(previous.saturating_add(1));
-    let next = Selection { timestamp, hash };
-    *current = Some(next);
-
-    next
+    current.advertised = Some(next);
+    current.candidate = None;
 }
 
-fn merge_selection(
-    state: &Arc<StdMutex<Option<Selection>>>,
+fn record_candidate(
+    state: &Arc<StdMutex<SelectionState>>,
     incoming: Selection,
     events: &mpsc::UnboundedSender<MeshEvent>,
     from: Option<EndpointId>,
 ) {
-    let max_allowed = now_nanos().saturating_add(MAX_FUTURE_SKEW.as_nanos() as u64);
-    if incoming.timestamp > max_allowed {
+    let max_allowed = now_secs().saturating_add(MAX_FUTURE_SKEW.as_secs());
+    if incoming.admins_version > max_allowed || incoming.version > max_allowed {
         return;
     }
 
     let mut current = state.lock().unwrap();
-    let should_replace = match *current {
+    let best = current.candidate.or(current.advertised);
+    let should_replace = match best {
         None => true,
         Some(existing) => is_newer(incoming, existing),
     };
@@ -746,22 +823,25 @@ fn merge_selection(
         return;
     }
 
-    *current = Some(incoming);
+    current.candidate = Some(incoming);
     drop(current);
 
     let _ = events.send(MeshEvent::Updated { from });
 }
 
-fn now_nanos() -> u64 {
+fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .expect("system clock before UNIX_EPOCH")
-        .as_nanos() as u64
+        .as_secs()
 }
 
 fn is_newer(incoming: Selection, existing: Selection) -> bool {
-    if incoming.timestamp != existing.timestamp {
-        return incoming.timestamp > existing.timestamp;
+    let incoming_order = (incoming.admins_version, incoming.version);
+    let existing_order = (existing.admins_version, existing.version);
+
+    if incoming_order != existing_order {
+        return incoming_order > existing_order;
     }
 
     incoming.hash.as_bytes() > existing.hash.as_bytes()
@@ -769,8 +849,9 @@ fn is_newer(incoming: Selection, existing: Selection) -> bool {
 
 fn encode_selection(selection: Selection, sync_key: &[u8; 32]) -> [u8; SELECTION_FRAME_BYTES] {
     let mut frame = [0u8; SELECTION_FRAME_BYTES];
-    frame[..8].copy_from_slice(&selection.timestamp.to_be_bytes());
-    frame[8..SELECTION_BODY_BYTES].copy_from_slice(selection.hash.as_bytes());
+    frame[..8].copy_from_slice(&selection.admins_version.to_be_bytes());
+    frame[8..16].copy_from_slice(&selection.version.to_be_bytes());
+    frame[16..SELECTION_BODY_BYTES].copy_from_slice(selection.hash.as_bytes());
     let mac = blake3::keyed_hash(sync_key, &frame[..SELECTION_BODY_BYTES]);
     frame[SELECTION_BODY_BYTES..].copy_from_slice(mac.as_bytes());
     frame
@@ -787,11 +868,16 @@ fn decode_selection(bytes: &[u8], sync_key: &[u8; 32]) -> Option<Selection> {
         return None;
     }
 
-    let timestamp = u64::from_be_bytes(bytes[..8].try_into().unwrap());
-    let hash_bytes: [u8; 32] = bytes[8..SELECTION_BODY_BYTES].try_into().unwrap();
+    let admins_version = u64::from_be_bytes(bytes[..8].try_into().unwrap());
+    let version = u64::from_be_bytes(bytes[8..16].try_into().unwrap());
+    let hash_bytes: [u8; 32] = bytes[16..SELECTION_BODY_BYTES].try_into().unwrap();
     let hash = Hash::from_bytes(hash_bytes);
 
-    Some(Selection { timestamp, hash })
+    Some(Selection {
+        admins_version,
+        version,
+        hash,
+    })
 }
 
 async fn write_selection(

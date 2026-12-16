@@ -442,7 +442,7 @@ async fn local_hash_for_confirmation(
     member: &Member,
     mesh: &Mesh,
 ) -> Result<Option<Hash>> {
-    if net::selected_hash(mesh).await?.is_some() {
+    if net::selected(mesh).is_some() {
         return Ok(None);
     }
 

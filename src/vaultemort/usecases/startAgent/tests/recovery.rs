@@ -7,7 +7,7 @@ mod when_restarting_with_a_missing_blob {
     async fn it_recovers_without_a_new_entry() -> Result<()> {
         let dir = tempdir()?;
         let writer = root(&dir.path().join("writer"));
-        publish(&writer, vec![]).await;
+        let publication = publish(&writer, vec![]).await;
         let owner = identity::parse_token(writer.token.as_deref())?;
         let bytes = fs::read(&writer.vault_file)?;
         let reader = TestVault {
@@ -16,7 +16,11 @@ mod when_restarting_with_a_missing_blob {
         };
 
         let peer = TestPeer::start(&owner.topic).await?;
-        peer.select_hash(Hash::new(&bytes));
+        peer.select(
+            publication.admins_version,
+            publication.version,
+            Hash::new(&bytes),
+        );
 
         let first_stop = CancellationToken::new();
         let _cancel_first = first_stop.clone().drop_guard();
@@ -69,6 +73,7 @@ mod when_a_publisher_returns {
                 |_| {}
             )
             .await?
+            .is_some()
         );
         publish(
             &offline,
@@ -79,8 +84,15 @@ mod when_a_publisher_returns {
         let extra_admin = new_signer(&owner).id;
         enroll(&owner, &extra_admin).await;
         let newer = fs::read(file)?;
+        let newer_signed: crate::SignedVault = serde_json::from_slice(&newer)?;
         let peer = TestPeer::start(&member.topic).await?;
-        let selected = peer.publish_bytes(newer.clone()).await?;
+        let selected = peer
+            .publish_bytes(
+                newer_signed.content.admins_version,
+                newer_signed.content.version,
+                newer.clone(),
+            )
+            .await?;
         let stop = CancellationToken::new();
         let agent = start_replica(&offline, &stop, peer.addr());
         timeout(Duration::from_secs(15), async {
@@ -146,33 +158,113 @@ mod when_a_peer_is_missing_its_selected_blob {
     use super::*;
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn it_retries_the_local_edit_after_the_blob_arrives() -> Result<()> {
+    async fn it_publishes_the_newer_local_edit_without_waiting_for_an_older_blob() -> Result<()> {
         let dir = tempdir()?;
         let writer = root(dir.path());
         let owner = identity::parse_token(writer.token.as_deref())?;
         let original = publish(&writer, vec![]).await;
-        let bytes = fs::read(&writer.vault_file)?;
-        let peer = TestPeer::start(&owner.topic).await?;
-        peer.select_hash(original.hash);
-
         let edit = publish(
             &writer,
             vec![Operation::Set("/KEY".into(), "updated".into())],
         )
         .await;
+        let peer = TestPeer::start(&owner.topic).await?;
+        peer.select(original.admins_version, original.version, original.hash);
+
         let stop = CancellationToken::new();
         let _cancel = stop.clone().drop_guard();
+        let agent = start_replica(&writer, &stop, peer.addr());
 
-        let agent = start_with_missing_blob(&writer, &stop, peer.addr()).await?;
-
-        assert_eq!(peer.selected_hash(), Some(original.hash));
-
-        peer.add_blob(&bytes).await?;
         wait_for_publication(&peer, edit.hash).await?;
 
         stop.cancel();
         assert_eq!(agent.await??, 0);
         peer.shutdown().await?;
+        Ok(())
+    }
+}
+
+mod when_root_reconnects_with_an_older_vault {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn it_keeps_the_admins_newer_changes() -> Result<()> {
+        let dir = tempdir()?;
+        let owner = root(&dir.path().join("root"));
+        publish(&owner, vec![Operation::Set("/KEY".into(), "initial".into())]).await;
+        let admin = new_signer(&owner);
+        enroll(&owner, &admin.id).await;
+
+        let initial_bytes = fs::read(&owner.vault_file)?;
+        let admin_vault = TestVault {
+            vault_file: dir.path().join("admin").join("vaultemort.json"),
+            ..admin.state.clone()
+        };
+        let admin_member = identity::parse_token(admin_vault.token.as_deref())?;
+        assert!(
+            accept_publication(
+                &Storage::file(&admin_vault.vault_file),
+                &admin_member,
+                &initial_bytes,
+                |_| {},
+            )
+            .await?
+            .is_some()
+        );
+
+        publish(
+            &admin_vault,
+            vec![Operation::Set("/KEY".into(), "from-admin".into())],
+        )
+        .await;
+        let admin_bytes = fs::read(&admin_vault.vault_file)?;
+
+        let admin_stop = CancellationToken::new();
+        let _cancel_admin = admin_stop.clone().drop_guard();
+        let (admin_addr_tx, mut admin_addrs) = mpsc::unbounded_channel();
+        let (admin_retry_tx, mut admin_retries) = mpsc::unbounded_channel();
+        let admin_params = agent_request(&admin_vault, admin_stop.clone(), move |event| match event {
+            AgentEvent::Listening { address, .. } => {
+                let _ = admin_addr_tx.send(address);
+            }
+            AgentEvent::Retry(reason) => {
+                let _ = admin_retry_tx.send(reason);
+            }
+            _ => (),
+        });
+        let admin_agent = spawn(start_agent_usecase(admin_params));
+        let admin_addr = timeout(Duration::from_secs(10), admin_addrs.recv())
+            .await?
+            .context("admin agent did not start")?;
+
+        // Let the admin advertise its vault first, then reconnect root later with its stale file.
+        sleep(Duration::from_millis(700)).await;
+
+        let root_stop = CancellationToken::new();
+        let _cancel_root = root_stop.clone().drop_guard();
+        let root_agent = start_replica(&owner, &root_stop, admin_addr);
+
+        timeout(Duration::from_secs(15), async {
+            while fs::read(&owner.vault_file).ok().as_ref() != Some(&admin_bytes) {
+                sleep(Duration::from_millis(40)).await;
+            }
+        })
+        .await
+        .context("root did not converge to the admin's newer vault")?;
+
+        assert_eq!(fs::read(&admin_vault.vault_file)?, admin_bytes);
+        assert_eq!(fs::read(&owner.vault_file)?, admin_bytes);
+        while let Ok(reason) = admin_retries.try_recv() {
+            assert!(
+                !reason.contains("older or conflicts"),
+                "stale root selection should not overwrite admin selection: {reason}"
+            );
+        }
+
+        root_stop.cancel();
+        admin_stop.cancel();
+        assert_eq!(root_agent.await??, 0);
+        assert_eq!(admin_agent.await??, 0);
         Ok(())
     }
 }
@@ -184,10 +276,15 @@ mod when_syncing_at_intervals {
     async fn it_announces_a_local_edit_on_the_next_session() -> Result<()> {
         let dir = tempdir()?;
         let writer = root(dir.path());
-        publish(&writer, vec![]).await;
+        let initial = publish(&writer, vec![]).await;
         let owner = identity::parse_token(writer.token.as_deref())?;
         let peer = TestPeer::start(&owner.topic).await?;
-        peer.publish_bytes(fs::read(&writer.vault_file)?).await?;
+        peer.publish_bytes(
+            initial.admins_version,
+            initial.version,
+            fs::read(&writer.vault_file)?,
+        )
+        .await?;
 
         let stop = CancellationToken::new();
         let _cancel = stop.clone().drop_guard();

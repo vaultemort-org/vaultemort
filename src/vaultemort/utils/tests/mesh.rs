@@ -31,7 +31,7 @@ async fn two_endpoints_synchronize_a_vault_over_a_shared_mesh_topic() {
     assert_eq!(mesh::address(&publisher).id, publisher_key.public());
     assert_eq!(mesh::address(&subscriber).id, subscriber_key.public());
 
-    mesh::publish(&publisher, b"payload".to_vec())
+    mesh::publish(&publisher, 1, 1, b"payload".to_vec())
         .await
         .unwrap();
     mesh::add_peer(&mut subscriber, mesh::address(&publisher));
@@ -39,9 +39,9 @@ async fn two_endpoints_synchronize_a_vault_over_a_shared_mesh_topic() {
 
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
-            if let Some(hash) = mesh::selected_hash(&subscriber).await.unwrap() {
-                mesh::recover(&subscriber, hash).await.unwrap();
-                if let Some(bytes) = mesh::content(&subscriber, hash).await {
+            if let Some(selected) = mesh::selected(&subscriber) {
+                mesh::recover(&subscriber, selected.hash).await.unwrap();
+                if let Some(bytes) = mesh::content(&subscriber, selected.hash).await {
                     assert_eq!(bytes, b"payload");
                     break;
                 }

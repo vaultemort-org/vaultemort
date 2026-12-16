@@ -11,28 +11,38 @@ pub(super) async fn publish_newer_local_vault(
     };
 
     let revision = Hash::new(&local.bytes);
-    let selected = net::selected_hash(mesh).await?;
-    if let Some(hash) = selected {
-        if hash == revision {
-            if net::content(mesh, hash).await.is_none() {
+    let local_version = vault_utils::order(&local.vault.content);
+    let selected = net::selected(mesh);
+
+    if let Some(entry) = selected {
+        if entry.hash == revision {
+            if net::content(mesh, entry.hash).await.is_none() {
                 net::restore_content(mesh, &local.bytes).await?;
             }
 
+            net::confirm_selection(
+                mesh,
+                Selection {
+                    admins_version: local.vault.content.admins_version,
+                    version: local.vault.content.version,
+                    hash: revision,
+                },
+            );
             return Ok(false);
         }
 
-        let Some(bytes) = net::content(mesh, hash).await else {
-            return Ok(false);
-        };
-
-        if let Ok(peer) = vault_utils::verify(&bytes, &identity::vault_id(member), member.root)
-            && !supersedes(member, &local.vault.content, &peer.content)
-        {
+        if let Some(bytes) = net::content(mesh, entry.hash).await {
+            if let Ok(peer) = vault_utils::verify(&bytes, &identity::vault_id(member), member.root)
+                && !supersedes(member, &local.vault.content, &peer.content)
+            {
+                return Ok(false);
+            }
+        } else if (entry.admins_version, entry.version) >= local_version {
             return Ok(false);
         }
     }
 
-    if net::selected_hash(mesh).await? != selected {
+    if net::selected(mesh) != selected {
         return Ok(false);
     }
 
@@ -41,7 +51,13 @@ pub(super) async fn publish_newer_local_vault(
         return Ok(false);
     }
 
-    net::publish(mesh, local.bytes).await?;
+    net::publish(
+        mesh,
+        local.vault.content.admins_version,
+        local.vault.content.version,
+        local.bytes,
+    )
+    .await?;
     Ok(true)
 }
 
@@ -52,9 +68,10 @@ pub(super) async fn check_selected(
     mesh: &Mesh,
     report: impl Fn(String),
 ) -> Result<Option<Hash>> {
-    let Some(hash) = net::selected_hash(mesh).await? else {
+    let Some(selected) = net::selected(mesh) else {
         return Ok(None);
     };
+    let hash = selected.hash;
 
     let revision = storage::revision(storage).await?;
 
@@ -71,8 +88,21 @@ pub(super) async fn check_selected(
     };
 
     let accepted = accept_publication(storage, member, &bytes, report).await?;
-    tracker.checked = Some((hash, revision, accepted));
-    Ok(accepted.then_some(hash))
+    if let Some(version) = accepted {
+        net::confirm_selection(
+            mesh,
+            Selection {
+                admins_version: version.admins_version,
+                version: version.version,
+                hash,
+            },
+        );
+    } else {
+        net::reject_candidate(mesh, hash);
+    }
+
+    tracker.checked = Some((hash, revision, accepted.is_some()));
+    Ok(accepted.map(|_| hash))
 }
 
 // support

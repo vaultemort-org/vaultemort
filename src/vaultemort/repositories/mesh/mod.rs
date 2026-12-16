@@ -8,7 +8,7 @@ use crate::{
     utils::{
         error::Rejection,
         identity,
-        mesh::{self as net, Mesh, MeshEvent},
+        mesh::{self as net, Mesh, MeshEvent, Selection},
         storage::{self, Role},
         vault as vault_utils,
     },
