@@ -108,6 +108,19 @@ pub(crate) fn require_admin(vault: &Vault) -> Result<(), Rejection> {
     Ok(())
 }
 
+pub(crate) fn raw_json(vault: &Vault) -> Result<String> {
+    let bytes = vault
+        .snapshot
+        .bytes
+        .as_deref()
+        .context("opened vault is missing raw bytes")?;
+    let json = std::str::from_utf8(bytes)
+        .context("vault bytes are not valid UTF-8")?
+        .to_owned();
+
+    Ok(json)
+}
+
 pub(crate) fn id(vault: &Vault) -> String {
     vault.content.vault_id.clone()
 }
