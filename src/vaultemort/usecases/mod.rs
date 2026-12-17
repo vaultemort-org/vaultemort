@@ -4,6 +4,8 @@ pub mod add_admin;
 pub mod add_member;
 #[path = "deleteSecret/mod.rs"]
 pub mod delete_secret;
+#[path = "exportVault/mod.rs"]
+pub mod export_vault;
 #[path = "generateAdmin/mod.rs"]
 pub mod generate_admin;
 #[path = "generateMemberId/mod.rs"]

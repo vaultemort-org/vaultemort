@@ -21,7 +21,7 @@ pub(crate) use main::read_changed;
 pub(super) use main::supersedes;
 pub(crate) use main::{
     accept_publication, check_topic, commit, commit_confirmed, id, open, open_for_update,
-    open_or_create, open_synced, read_accepted, require_admin, require_version, status, version,
+    open_or_create, open_synced, raw_json, read_accepted, require_admin, require_version, status, version,
 };
 
 pub(crate) struct Vault {
