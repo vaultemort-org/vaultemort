@@ -87,7 +87,6 @@ pub(crate) async fn sync_once(
     Ok(())
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) async fn synchronize(
     storage: &Storage,
     agent: &Arc<Agent>,

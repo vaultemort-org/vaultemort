@@ -3,11 +3,42 @@ use super::*;
 pub async fn start_agent_usecase(raw_params: RawParams) -> UsecaseResult {
     let params = parse_params(raw_params).await?;
 
+    #[cfg(target_arch = "wasm32")]
+    let status = sync_only(params).await?;
+    #[cfg(not(target_arch = "wasm32"))]
     let status = sync_and_supervise_application(params).await?;
+
     Ok(status)
 }
 
 // support
+#[cfg(target_arch = "wasm32")]
+async fn sync_only(params: Params) -> Result<i32> {
+    let agent = mesh::open_agent(
+        &params.storage,
+        &params.member,
+        params.schedule,
+        params.sync.network,
+    )
+    .await?;
+
+    let stop = params.sync.shutdown.child_token();
+    let _cancel_on_drop = stop.clone().drop_guard();
+    let (verified_tx, _) = watch::channel(false);
+
+    synchronize(
+        &params.storage,
+        &agent,
+        &stop,
+        verified_tx,
+        params.sync.report.as_ref(),
+    )
+    .await?;
+
+    Ok(0)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 async fn sync_and_supervise_application(params: Params) -> Result<i32> {
     let agent = mesh::open_agent(
         &params.storage,

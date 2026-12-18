@@ -25,9 +25,9 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 pub use crate::utils::{error::SyncError, mesh::NetworkConfig};
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) use agent::synchronize;
-pub(crate) use agent::{check_sync_timeout, open_agent, refresh, sync_if_empty, sync_once};
+pub(crate) use agent::{
+    check_sync_timeout, open_agent, refresh, sync_if_empty, sync_once, synchronize,
+};
 pub(super) use broadcast::broadcast;
 
 #[derive(Clone)]
@@ -55,9 +55,7 @@ impl Default for SyncOptions {
 
 #[derive(Clone, Copy)]
 pub(crate) enum Schedule {
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Live,
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Interval(Option<Duration>),
     Once,
     Confirm(Hash),
