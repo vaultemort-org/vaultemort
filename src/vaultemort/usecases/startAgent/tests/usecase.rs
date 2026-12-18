@@ -228,6 +228,124 @@ mod when_starting_a_second_agent {
     }
 }
 
+mod when_running_in_memory {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn it_syncs_from_a_peer_and_serves_other_peers() {
+        let dir = tempdir().unwrap();
+        let mut writer = root(&dir.path().join("writer"));
+        writer.network = network();
+        let owner = identity::parse_token(writer.token.as_deref()).unwrap();
+        let relay_member = identity::issue_for(owner.root, owner.topic.clone(), Vec::new());
+        let reader_member = identity::issue_for(owner.root, owner.topic.clone(), Vec::new());
+        publish(
+            &writer,
+            vec![
+                Operation::AddMember("/app/".into(), identity::id(&relay_member).to_string()),
+                Operation::AddMember("/app/".into(), identity::id(&reader_member).to_string()),
+                Operation::Set("/app/KEY".into(), "from-memory-agent".into()),
+            ],
+        )
+        .await;
+
+        let stop_writer = CancellationToken::new();
+        let (writer_tx, mut writer_rx) = mpsc::unbounded_channel();
+        let writer_task = spawn(start_agent_usecase(agent_request(
+            &writer,
+            stop_writer.clone(),
+            move |event| {
+                if let AgentEvent::Listening { address, .. } = event {
+                    let _ = writer_tx.send(address);
+                }
+            },
+        )));
+        let writer_addr = timeout(Duration::from_secs(10), writer_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+
+        let memory_storage = Storage::memory();
+        let stop_memory = CancellationToken::new();
+        let (memory_tx, mut memory_rx) = mpsc::unbounded_channel();
+        let (verified_tx, mut verified_rx) = mpsc::unbounded_channel();
+        let memory_task = spawn(start_agent_usecase(RawParams {
+            storage: memory_storage.clone(),
+            token: Some(identity::token(&relay_member)),
+            sync: SyncOptions {
+                network: NetworkConfig {
+                    peers: vec![writer_addr],
+                    ..network()
+                },
+                shutdown: stop_memory.clone(),
+                report: Arc::new(move |event| match event {
+                    AgentEvent::Listening { address, .. } => {
+                        let _ = memory_tx.send(address);
+                    }
+                    AgentEvent::Verified => {
+                        let _ = verified_tx.send(());
+                    }
+                    _ => {}
+                }),
+            },
+            mode: SyncMode::Live,
+            interval: None,
+            path: None,
+            command: Vec::new(),
+        }));
+        let memory_addr = timeout(Duration::from_secs(10), memory_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        timeout(Duration::from_secs(10), verified_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+
+        stop_writer.cancel();
+        assert!(matches!(writer_task.await.unwrap(), Ok(0)));
+
+        let reader_storage = Storage::memory();
+        sync_vault_usecase(sync_vault::RawParams {
+            storage: reader_storage.clone(),
+            token: Some(identity::token(&reader_member)),
+            sync: SyncOptions::new(NetworkConfig {
+                peers: vec![memory_addr],
+                ..network()
+            }),
+            confirm: None,
+        })
+        .await
+        .unwrap();
+
+        let memory_secrets = list_secrets_usecase(list_secrets::RawParams {
+            storage: memory_storage,
+            token: Some(identity::token(&relay_member)),
+            sync: SyncOptions::default(),
+        })
+        .await
+        .unwrap();
+        let reader_secrets = list_secrets_usecase(list_secrets::RawParams {
+            storage: reader_storage,
+            token: Some(identity::token(&reader_member)),
+            sync: SyncOptions::default(),
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            memory_secrets.secrets.get("/app/KEY").unwrap(),
+            b"from-memory-agent"
+        );
+        assert_eq!(
+            reader_secrets.secrets.get("/app/KEY").unwrap(),
+            b"from-memory-agent"
+        );
+
+        stop_memory.cancel();
+        assert!(matches!(memory_task.await.unwrap(), Ok(0)));
+    }
+}
+
 // support
 fn network() -> NetworkConfig {
     NetworkConfig {

@@ -21,6 +21,7 @@ pub(super) struct Params {
     pub sync: SyncOptions,
     pub schedule: Schedule,
     pub member: Member,
+    #[cfg(not(target_arch = "wasm32"))]
     pub application: Option<Application>,
 }
 
@@ -28,7 +29,10 @@ pub(super) async fn parse_params(raw_params: RawParams) -> Result<Params> {
     let member = member::get(raw_params.token.as_deref())?;
     vault::check_topic(&raw_params.storage, &member).await?;
 
+    #[cfg(not(target_arch = "wasm32"))]
     let application = parse_application(raw_params.path, raw_params.command)?;
+    #[cfg(target_arch = "wasm32")]
+    reject_application(raw_params.path, raw_params.command)?;
 
     if raw_params.sync.network.check_timeout.is_zero() {
         return Err(ParamError::InvalidDuration.into());
@@ -41,6 +45,7 @@ pub(super) async fn parse_params(raw_params: RawParams) -> Result<Params> {
         schedule,
         sync: raw_params.sync,
         member,
+        #[cfg(not(target_arch = "wasm32"))]
         application,
     })
 }
@@ -62,6 +67,7 @@ fn parse_schedule(mode: SyncMode, interval: Option<Duration>) -> Result<Schedule
     Ok(Schedule::Interval(interval))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn parse_application(
     path: Option<String>,
     command: Vec<OsString>,
@@ -85,4 +91,13 @@ fn parse_application(
     }
 
     Ok(Some(Application { path, command }))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn reject_application(path: Option<String>, command: Vec<OsString>) -> Result<(), ParamError> {
+    if path.is_some() || !command.is_empty() {
+        return Err(ParamError::InvalidCommand);
+    }
+
+    Ok(())
 }

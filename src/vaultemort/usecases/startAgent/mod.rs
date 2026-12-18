@@ -4,16 +4,21 @@ mod validator;
 use crate::{
     Member, Storage, SyncOptions,
     repositories::{
-        application::{Application, supervise},
         member,
         mesh::{self, Schedule, synchronize},
         vault,
     },
+};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::{
+    repositories::application::{Application, supervise},
     utils::vault as vault_utils,
 };
 use anyhow::Result;
 use std::{ffi::OsString, time::Duration};
-use tokio::{join, sync::watch};
+#[cfg(not(target_arch = "wasm32"))]
+use tokio::join;
+use tokio::sync::watch;
 use validator::{Params, parse_params};
 
 pub use crate::repositories::mesh::{AgentEvent, NetworkConfig};
@@ -30,7 +35,11 @@ mod tests {
     use crate::{
         SignedVault,
         repositories::vault::accept_publication,
-        usecases::publish_vault::Operation,
+        usecases::{
+            list_secrets::{self, list_secrets_usecase},
+            publish_vault::Operation,
+            sync_vault::{self, sync_vault_usecase},
+        },
         utils::{
             identity,
             mesh::{MeshEvent, TestPeer},
