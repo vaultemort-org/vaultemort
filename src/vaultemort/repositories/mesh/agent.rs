@@ -298,6 +298,7 @@ pub(super) async fn watch_document(
                     if let Some(hash) = tracker.downloading.take() {
                         net::reject_candidate(mesh, hash);
                     }
+                    mesh.synced_peers.clear();
                     report(AgentEvent::Retry(format!("blob recovery: {error}")));
                     continue;
                 }
@@ -315,6 +316,8 @@ pub(super) async fn watch_document(
                         if let Err(error) = result {
                             let message = format!("unable to synchronize with {peer}: {error}");
                             report(AgentEvent::Retry(message));
+                            mesh.synced_peers.remove(&peer);
+                            net::record_sync_failure(mesh, peer);
                             if !matches!(agent.schedule, Schedule::Once) {
                                 continue;
                             }
@@ -324,6 +327,7 @@ pub(super) async fn watch_document(
                         } else {
                             report(AgentEvent::Synced(peer));
                             inspected_peer_selection = true;
+                            mesh.synced_peers.insert(peer);
                             net::remember_peer(mesh, peer).await;
                             let published =
                                 publish_newer_local_vault(storage, &agent.member, mesh).await?;
@@ -337,8 +341,19 @@ pub(super) async fn watch_document(
                         }
                     }
                     MeshEvent::NeighborUp(peer) => {
+                        mesh.active_neighbors.insert(peer);
                         net::remember_peer(mesh, peer).await;
                         net::sync_peer(mesh, EndpointAddr::new(peer)).await?;
+                        continue;
+                    }
+                    MeshEvent::NeighborDown(peer) => {
+                        mesh.active_neighbors.remove(&peer);
+                        mesh.synced_peers.remove(&peer);
+                        continue;
+                    }
+                    MeshEvent::GossipLagged => {
+                        mesh.active_neighbors.clear();
+                        mesh.synced_peers.clear();
                         continue;
                     }
                 }

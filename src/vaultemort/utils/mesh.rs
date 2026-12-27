@@ -25,7 +25,7 @@ use n0_future::{
 #[cfg(not(target_arch = "wasm32"))]
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     net::{IpAddr, SocketAddr},
     pin::Pin,
     sync::{Arc, Mutex as StdMutex},
@@ -49,6 +49,7 @@ const SELECTION_MAC_BYTES: usize = 32;
 const SELECTION_FRAME_BYTES: usize = SELECTION_BODY_BYTES + SELECTION_MAC_BYTES;
 const MAX_VERSION_SKEW: Duration = Duration::from_secs(10 * 60);
 const MAX_RECONNECT_DELAY: Duration = Duration::from_secs(10);
+const MAX_SYNC_FAILURES: u8 = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Selection {
@@ -73,6 +74,8 @@ pub(crate) enum MeshEvent {
         from: Option<EndpointId>,
     },
     NeighborUp(EndpointId),
+    NeighborDown(EndpointId),
+    GossipLagged,
 }
 
 #[derive(Clone)]
@@ -173,7 +176,7 @@ pub(crate) struct Mesh {
     vault_id: String,
     blobs: MemStore,
     downloader: Downloader,
-    lookup: MemoryLookup,
+    pub(crate) lookup: MemoryLookup,
     #[cfg(not(target_arch = "wasm32"))]
     probe_peers: Vec<SocketAddr>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -183,10 +186,14 @@ pub(crate) struct Mesh {
     #[cfg(target_arch = "wasm32")]
     pub discovery: Pin<Box<dyn Stream<Item = EndpointAddr>>>,
     pub peers: BTreeMap<EndpointId, EndpointAddr>,
+    pub active_neighbors: HashSet<EndpointId>,
+    pub synced_peers: HashSet<EndpointId>,
+    pinned_peers: HashSet<EndpointId>,
+    sync_failures: HashMap<EndpointId, u8>,
 }
 
 pub(crate) struct Peers {
-    next_attempt: Instant,
+    pub(crate) next_attempt: Instant,
     delay: Duration,
 }
 
@@ -276,6 +283,10 @@ pub(crate) async fn open(
         #[cfg(not(target_arch = "wasm32"))]
         probe_task,
         peers: BTreeMap::new(),
+        active_neighbors: HashSet::new(),
+        synced_peers: HashSet::new(),
+        pinned_peers: HashSet::new(),
+        sync_failures: HashMap::new(),
     })
 }
 
@@ -513,6 +524,8 @@ pub(crate) fn add_peer(mesh: &mut Mesh, peer: EndpointAddr) -> bool {
         return false;
     }
 
+    mesh.sync_failures.remove(&peer.id);
+
     let known = mesh
         .peers
         .entry(peer.id)
@@ -521,18 +534,32 @@ pub(crate) fn add_peer(mesh: &mut Mesh, peer: EndpointAddr) -> bool {
     let before = known.addrs.len();
     known.addrs.extend(peer.addrs);
     let added = known.addrs.len() > before;
-    mesh.lookup.add_endpoint_info(known.clone());
+    if added {
+        mesh.lookup.add_endpoint_info(known.clone());
+    }
+
     added
 }
 
 pub(crate) async fn connect(mesh: &Mesh) -> Result<()> {
-    let peers: Vec<EndpointAddr> = mesh.peers.values().cloned().collect();
-    let peer_ids: Vec<EndpointId> = peers.iter().map(|peer| peer.id).collect();
-    if !peer_ids.is_empty() {
-        let _ = mesh.gossip_sender.join_peers(peer_ids).await;
+    let mut join_ids = Vec::new();
+    let mut sync_peers = Vec::new();
+    for peer in mesh.peers.values() {
+        let is_active_neighbor = mesh.active_neighbors.contains(&peer.id);
+        if !is_active_neighbor {
+            join_ids.push(peer.id);
+        }
+
+        if !is_active_neighbor || !mesh.synced_peers.contains(&peer.id) {
+            sync_peers.push(peer.clone());
+        }
     }
 
-    for peer in peers {
+    if !join_ids.is_empty() {
+        let _ = mesh.gossip_sender.join_peers(join_ids).await;
+    }
+
+    for peer in sync_peers {
         spawn_selection_exchange(mesh, peer);
     }
 
@@ -667,11 +694,13 @@ pub(crate) async fn close(mesh: Mesh) -> Result<()> {
 
 pub(crate) async fn load_peers(mesh: &mut Mesh, bootstrap: &[EndpointAddr]) -> Peers {
     for peer in bootstrap {
+        mesh.pinned_peers.insert(peer.id);
         add_peer(mesh, peer.clone());
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     for peer in probe_peers(&mesh.probe_peers, &mesh.vault_id).await {
+        mesh.pinned_peers.insert(peer.id);
         add_peer(mesh, peer);
     }
 
@@ -687,6 +716,27 @@ pub(crate) async fn remember_peer(mesh: &mut Mesh, id: EndpointId) {
     add_peer(mesh, address);
 }
 
+pub(crate) fn record_sync_failure(mesh: &mut Mesh, id: EndpointId) {
+    if mesh.pinned_peers.contains(&id)
+        || mesh.active_neighbors.contains(&id)
+        || !mesh.peers.contains_key(&id)
+    {
+        return;
+    }
+
+    let failures = mesh.sync_failures.get(&id).copied().unwrap_or(0) + 1;
+    if failures < MAX_SYNC_FAILURES {
+        mesh.sync_failures.insert(id, failures);
+        return;
+    }
+
+    mesh.sync_failures.remove(&id);
+    mesh.peers.remove(&id);
+    mesh.active_neighbors.remove(&id);
+    mesh.synced_peers.remove(&id);
+    mesh.lookup.remove_endpoint_info(id);
+}
+
 pub(crate) async fn reconnect_if_due(peers: &mut Peers, mesh: &mut Mesh) -> Result<()> {
     if Instant::now() < peers.next_attempt {
         return Ok(());
@@ -698,8 +748,11 @@ pub(crate) async fn reconnect_if_due(peers: &mut Peers, mesh: &mut Mesh) -> Resu
     #[cfg(not(target_arch = "wasm32"))]
     for peer in probe_peers(&mesh.probe_peers, &mesh.vault_id).await {
         let id = peer.id;
+        mesh.pinned_peers.insert(id);
         if add_peer(mesh, peer) {
-            // Allow an immediate sync to the newly discovered port even if an old dial is still timing out.
+            // Peer restarted on a new port; drop stale neighbor and dial state so it syncs immediately.
+            mesh.active_neighbors.remove(&id);
+            mesh.synced_peers.remove(&id);
             mesh.in_flight.lock().unwrap().remove(&id);
         }
     }
@@ -793,9 +846,17 @@ fn spawn_gossip_listener(
                 Ok(GossipEvent::NeighborUp(peer)) => {
                     let _ = events.send(MeshEvent::NeighborUp(peer));
                 }
+                Ok(GossipEvent::NeighborDown(peer)) => {
+                    let _ = events.send(MeshEvent::NeighborDown(peer));
+                }
+                Ok(GossipEvent::Lagged) => {
+                    let _ = events.send(MeshEvent::GossipLagged);
+                }
                 _ => continue,
             }
         }
+
+        let _ = events.send(MeshEvent::GossipLagged);
     })
 }
 

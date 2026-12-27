@@ -244,3 +244,101 @@ async fn older_candidate_does_not_replace_newer_pending_candidate() {
 
     mesh::close(mesh).await.unwrap();
 }
+
+#[tokio::test]
+async fn forgets_unpinned_offline_peers_after_repeated_failures_and_resets_when_seen_again() {
+    let topic = identity::generate_topic();
+    let config = NetworkConfig {
+        bind: vec!["127.0.0.1:0".parse().unwrap()],
+        relay: RelayMode::Disabled,
+        mdns: false,
+        dns: false,
+        probe_port: 0,
+        check_timeout: Duration::from_secs(5),
+        ..Default::default()
+    };
+
+    let mut mesh = mesh::open(SecretKey::generate(), &topic, &config)
+        .await
+        .unwrap();
+    let bootstrap = iroh::EndpointAddr::new(SecretKey::generate().public());
+    let ephemeral = iroh::EndpointAddr::new(SecretKey::generate().public())
+        .with_ip_addr("127.0.0.1:12345".parse().unwrap());
+    let active = iroh::EndpointAddr::new(SecretKey::generate().public());
+
+    mesh::load_peers(&mut mesh, std::slice::from_ref(&bootstrap)).await;
+    mesh::add_peer(&mut mesh, ephemeral.clone());
+    mesh::add_peer(&mut mesh, active.clone());
+    mesh.active_neighbors.insert(active.id);
+
+    for _ in 0..5 {
+        mesh::record_sync_failure(&mut mesh, ephemeral.id);
+    }
+    assert!(mesh.peers.contains_key(&ephemeral.id));
+
+    mesh::add_peer(&mut mesh, ephemeral.clone());
+    for _ in 0..5 {
+        mesh::record_sync_failure(&mut mesh, ephemeral.id);
+    }
+    assert!(mesh.peers.contains_key(&ephemeral.id));
+
+    mesh::record_sync_failure(&mut mesh, ephemeral.id);
+    assert!(!mesh.peers.contains_key(&ephemeral.id));
+    assert!(mesh.lookup.get_endpoint_info(ephemeral.id).is_none());
+
+    for _ in 0..10 {
+        mesh::record_sync_failure(&mut mesh, bootstrap.id);
+        mesh::record_sync_failure(&mut mesh, active.id);
+    }
+    assert!(mesh.peers.contains_key(&bootstrap.id));
+    assert!(mesh.peers.contains_key(&active.id));
+
+    mesh::close(mesh).await.unwrap();
+}
+
+#[tokio::test]
+async fn reconnect_skips_synced_active_neighbors_and_retries_unsynced_or_disconnected_ones() {
+    let topic = identity::generate_topic();
+    let config = NetworkConfig {
+        bind: vec!["127.0.0.1:0".parse().unwrap()],
+        relay: RelayMode::Disabled,
+        mdns: false,
+        dns: false,
+        probe_port: 0,
+        check_timeout: Duration::from_millis(200),
+        ..Default::default()
+    };
+
+    let mut mesh = mesh::open(SecretKey::generate(), &topic, &config)
+        .await
+        .unwrap();
+    let peer = iroh::EndpointAddr::new(SecretKey::generate().public());
+    let mut peers = mesh::load_peers(&mut mesh, std::slice::from_ref(&peer)).await;
+    mesh.active_neighbors.insert(peer.id);
+    mesh.synced_peers.insert(peer.id);
+
+    peers.next_attempt = n0_future::time::Instant::now();
+    mesh::reconnect_if_due(&mut peers, &mut mesh).await.unwrap();
+    let active_event = tokio::time::timeout(Duration::from_millis(300), mesh.events.recv()).await;
+    assert!(active_event.is_err());
+
+    mesh.synced_peers.remove(&peer.id);
+    peers.next_attempt = n0_future::time::Instant::now();
+    mesh::reconnect_if_due(&mut peers, &mut mesh).await.unwrap();
+    let unsynced_event = tokio::time::timeout(Duration::from_secs(2), mesh.events.recv())
+        .await
+        .unwrap();
+    assert!(
+        matches!(unsynced_event, Some(mesh::MeshEvent::Synced { peer: id, .. }) if id == peer.id)
+    );
+
+    mesh.active_neighbors.remove(&peer.id);
+    peers.next_attempt = n0_future::time::Instant::now();
+    mesh::reconnect_if_due(&mut peers, &mut mesh).await.unwrap();
+    let retry_event = tokio::time::timeout(Duration::from_secs(2), mesh.events.recv())
+        .await
+        .unwrap();
+    assert!(matches!(retry_event, Some(mesh::MeshEvent::Synced { peer: id, .. }) if id == peer.id));
+
+    mesh::close(mesh).await.unwrap();
+}
