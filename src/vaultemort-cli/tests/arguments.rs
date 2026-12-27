@@ -67,6 +67,18 @@ fn parses_simple_duration_units_and_rejects_invalid_ones() {
 }
 
 #[test]
+fn disables_mdns_by_default_and_enables_it_with_flag() {
+    let default_cli = Cli::try_parse_from(["vaultemort", "sync"]).unwrap();
+    assert!(!network_config(default_cli.network).mdns);
+
+    let explicit_true = Cli::try_parse_from(["vaultemort", "--mdns=true", "sync"]).unwrap();
+    assert!(network_config(explicit_true.network).mdns);
+
+    let explicit_false = Cli::try_parse_from(["vaultemort", "--mdns", "false", "sync"]).unwrap();
+    assert!(!network_config(explicit_false.network).mdns);
+}
+
+#[test]
 fn parses_endpoint_and_ip_probe_peers_with_default_and_explicit_ports() {
     let parsed = Cli::try_parse_from([
         "vaultemort",

@@ -176,7 +176,7 @@ pub(super) struct NetworkOptions {
     #[arg(long, global = true, env = "VAULTEMORT_RELAY", default_value = "default", value_parser = relay_mode)]
     relay: RelayMode,
     /// Enable or disable local LAN mDNS peer discovery.
-    #[arg(long, global = true, env = "VAULTEMORT_MDNS", default_value_t = true, action = ArgAction::Set)]
+    #[arg(long, global = true, env = "VAULTEMORT_MDNS", default_value_t = false, action = ArgAction::Set)]
     mdns: bool,
     /// Enable or disable Iroh DNS/Pkarr endpoint lookup.
     #[arg(long, global = true, env = "VAULTEMORT_DNS", default_value_t = true, action = ArgAction::Set)]
