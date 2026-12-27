@@ -148,7 +148,7 @@ impl Default for NetworkConfig {
         Self {
             bind: Vec::new(),
             relay: RelayMode::Default,
-            mdns: true,
+            mdns: false,
             dns: true,
             peers: Vec::new(),
             probe_peers: Vec::new(),
