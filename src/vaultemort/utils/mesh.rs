@@ -13,10 +13,7 @@ use iroh_blobs::{
     api::downloader::{Downloader, Shuffled},
     store::mem::MemStore,
 };
-use iroh_gossip::{
-    api::{Event as GossipEvent, GossipReceiver, GossipSender},
-    net::Gossip,
-};
+use iroh_gossip::{Event as GossipEvent, Gossip, GossipReceiver, GossipSender};
 #[cfg(not(target_arch = "wasm32"))]
 use iroh_mdns_address_lookup::{DiscoveryEvent, MdnsAddressLookup};
 use n0_future::{
