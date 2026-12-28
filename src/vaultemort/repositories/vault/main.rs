@@ -335,7 +335,7 @@ fn load_vault(
         previous,
         snapshot,
         staged_secrets,
-        staged_labels: None,
+        staged_metadata: None,
     })
 }
 
@@ -397,11 +397,11 @@ fn seal(mut vault: Vault) -> Result<SignedDraft> {
         )
         .map_err(|_| Rejection::UnreadableSecret)?;
 
-        vault_utils::decrypt_labels_with_changed_admins(
+        vault_utils::decrypt_metadata_with_changed_admins(
             &vault.member,
             &previous.content,
             &vault.content,
-            &mut vault.staged_labels,
+            &mut vault.staged_metadata,
         )
         .map_err(|_| Rejection::Unauthorized)?;
 
@@ -414,7 +414,7 @@ fn seal(mut vault: Vault) -> Result<SignedDraft> {
     let signed = vault_utils::encrypt_and_sign(
         vault.content,
         vault.staged_secrets,
-        vault.staged_labels,
+        vault.staged_metadata,
         &vault.member.secret_key,
         vault.previous,
     )?;

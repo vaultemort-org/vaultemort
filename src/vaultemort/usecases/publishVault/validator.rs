@@ -5,8 +5,8 @@ pub enum Operation {
     Delete(String),
     AddMember(String, String),
     RemoveMember(String, String),
-    SetLabel(String, String),
-    RemoveLabel(String),
+    SetMetadata(String, String),
+    RemoveMetadata(String),
 }
 
 pub(super) enum ValidatedOperation {
@@ -14,8 +14,8 @@ pub(super) enum ValidatedOperation {
     Delete(String),
     AddMember(String, EndpointId),
     RemoveMember(String, EndpointId),
-    SetLabel(EndpointId, String),
-    RemoveLabel(EndpointId),
+    SetMetadata(String, String),
+    RemoveMetadata(String),
 }
 
 pub struct RawParams {
@@ -98,18 +98,23 @@ fn validate_operations(operations: Vec<Operation>) -> Result<Vec<ValidatedOperat
                 let id = identity::parse_id(&id).map_err(|_| ParamError::InvalidId)?;
                 validated.push(ValidatedOperation::RemoveMember(path, id));
             }
-            Operation::SetLabel(id, text) => {
-                let id = identity::parse_id(&id).map_err(|_| ParamError::InvalidId)?;
-                let trimmed = text.trim().to_owned();
-                if trimmed.is_empty() || trimmed.chars().count() > 80 {
-                    return Err(ParamError::InvalidLabel);
+            Operation::SetMetadata(key, value) => {
+                if !vault_utils::is_metadata_key(&key) {
+                    return Err(ParamError::InvalidMetadataKey);
                 }
 
-                validated.push(ValidatedOperation::SetLabel(id, trimmed));
+                if !vault_utils::is_metadata_value(&value) {
+                    return Err(ParamError::InvalidMetadataValue);
+                }
+
+                validated.push(ValidatedOperation::SetMetadata(key, value));
             }
-            Operation::RemoveLabel(id) => {
-                let id = identity::parse_id(&id).map_err(|_| ParamError::InvalidId)?;
-                validated.push(ValidatedOperation::RemoveLabel(id));
+            Operation::RemoveMetadata(key) => {
+                if !vault_utils::is_metadata_key(&key) {
+                    return Err(ParamError::InvalidMetadataKey);
+                }
+
+                validated.push(ValidatedOperation::RemoveMetadata(key));
             }
         }
     }

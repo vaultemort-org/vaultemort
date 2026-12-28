@@ -4,7 +4,7 @@ mod validator;
 use crate::{
     Storage, SyncOptions, VaultVersion,
     repositories::{
-        label, member, mesh, secret,
+        member, mesh, metadata, secret,
         vault::{self, Vault},
     },
     utils::{identity, storage, vault as vault_utils},

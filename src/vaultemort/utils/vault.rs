@@ -13,6 +13,8 @@ use std::{
 
 const ADMINS_SIGNING_DOMAIN: &[u8] = b"vaultemort:v1:admins\0";
 const VAULT_SIGNING_DOMAIN: &[u8] = b"vaultemort:v1:vault\0";
+const MAX_METADATA_KEY_BYTES: usize = 512;
+const MAX_METADATA_VALUE_BYTES: usize = 16_384;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -29,7 +31,7 @@ pub struct VaultContent {
     #[serde(with = "unique_map")]
     pub secrets: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub labels: Option<String>,
+    pub metadata: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,7 +52,7 @@ pub(crate) fn initial(vault_id: String, root: EndpointId) -> VaultContent {
         admins: BTreeSet::from([root]),
         access: BTreeMap::new(),
         secrets: BTreeMap::new(),
-        labels: None,
+        metadata: None,
     }
 }
 
@@ -125,6 +127,22 @@ pub(crate) fn is_directory_path(path: &str) -> bool {
     is_secret_path(directory)
 }
 
+pub(crate) fn is_metadata_key(key: &str) -> bool {
+    if key.is_empty() || key.len() > MAX_METADATA_KEY_BYTES {
+        return false;
+    }
+
+    if !key.bytes().all(|byte| byte.is_ascii_graphic()) {
+        return false;
+    }
+
+    key.split(':').all(|segment| !segment.is_empty())
+}
+
+pub(crate) fn is_metadata_value(value: &str) -> bool {
+    !value.trim().is_empty() && value.len() <= MAX_METADATA_VALUE_BYTES
+}
+
 pub(crate) fn decrypt_secrets_with_changed_readers(
     member: &Member,
     previous: &VaultContent,
@@ -145,32 +163,32 @@ pub(crate) fn decrypt_secrets_with_changed_readers(
     Ok(())
 }
 
-pub(crate) fn decrypt_labels(
+pub(crate) fn decrypt_metadata(
     content: &VaultContent,
     member: &Member,
-) -> Result<BTreeMap<EndpointId, String>> {
-    let Some(ciphertext) = &content.labels else {
+) -> Result<BTreeMap<String, String>> {
+    let Some(ciphertext) = &content.metadata else {
         return Ok(BTreeMap::new());
     };
 
     let bytes = encryption::decrypt(ciphertext, &member.secret_key)?;
-    let labels = serde_json::from_slice(&bytes)?;
-    Ok(labels)
+    let metadata = serde_json::from_slice(&bytes)?;
+    Ok(metadata)
 }
 
-pub(crate) fn decrypt_labels_with_changed_admins(
+pub(crate) fn decrypt_metadata_with_changed_admins(
     member: &Member,
     previous: &VaultContent,
     next: &VaultContent,
-    staged_labels: &mut Option<BTreeMap<EndpointId, String>>,
+    staged_metadata: &mut Option<BTreeMap<String, String>>,
 ) -> Result<()> {
     let unchanged =
-        staged_labels.is_some() || previous.admins == next.admins || next.labels.is_none();
+        staged_metadata.is_some() || previous.admins == next.admins || next.metadata.is_none();
     if unchanged {
         return Ok(());
     }
 
-    *staged_labels = Some(decrypt_labels(next, member)?);
+    *staged_metadata = Some(decrypt_metadata(next, member)?);
     Ok(())
 }
 
@@ -203,7 +221,7 @@ pub(crate) async fn wait_for_next_version(
 pub(crate) fn encrypt_and_sign(
     mut content: VaultContent,
     secrets_to_encrypt: BTreeMap<String, Vec<u8>>,
-    labels_to_encrypt: Option<BTreeMap<EndpointId, String>>,
+    metadata_to_encrypt: Option<BTreeMap<String, String>>,
     signer: &SecretKey,
     previous: Option<SignedVault>,
 ) -> Result<SignedVault> {
@@ -213,12 +231,12 @@ pub(crate) fn encrypt_and_sign(
         content.secrets.insert(path, ciphertext);
     }
 
-    if let Some(labels) = labels_to_encrypt {
-        if labels.is_empty() {
-            content.labels = None;
+    if let Some(metadata) = metadata_to_encrypt {
+        if metadata.is_empty() {
+            content.metadata = None;
         } else {
-            let bytes = serde_json::to_vec(&labels)?;
-            content.labels = Some(encryption::encrypt(&bytes, &content.admins)?);
+            let bytes = serde_json::to_vec(&metadata)?;
+            content.metadata = Some(encryption::encrypt(&bytes, &content.admins)?);
         }
     }
 
@@ -366,8 +384,8 @@ fn validate_entries(content: &VaultContent) -> Result<()> {
         encryption::validate_ciphertext(value)?;
     }
 
-    if let Some(labels) = &content.labels {
-        encryption::validate_ciphertext(labels)?;
+    if let Some(metadata) = &content.metadata {
+        encryption::validate_ciphertext(metadata)?;
     }
 
     Ok(())

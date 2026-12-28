@@ -31,6 +31,75 @@ mod when_a_populated_memory_replica_has_no_confirmation_time {
     }
 }
 
+mod when_the_secret_has_metadata {
+    use super::*;
+
+    #[tokio::test]
+    async fn it_removes_only_that_secrets_entries() {
+        let dir = tempdir().unwrap();
+        let owner = root(dir.path());
+        publish(
+            &owner,
+            vec![
+                Operation::Set("/app/A".into(), "first".into()),
+                Operation::Set("/app/A_2".into(), "second".into()),
+                Operation::SetMetadata("secret:/app/A:note".into(), "remove me".into()),
+                Operation::SetMetadata("secret:/app/A_2:note".into(), "keep me".into()),
+            ],
+        )
+        .await;
+
+        delete_secret_usecase(RawParams {
+            storage: Storage::file(&owner.vault_file),
+            token: owner.token.clone(),
+            sync: SyncOptions::new(owner.network.clone()),
+            path: "/app/A".into(),
+        })
+        .await
+        .unwrap();
+
+        let entries = list_metadata::list_metadata_usecase(list_metadata::RawParams {
+            storage: Storage::file(&owner.vault_file),
+            sync: SyncOptions::default(),
+            token: owner.token.clone(),
+            prefix: None,
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            entries,
+            BTreeMap::from([("secret:/app/A_2:note".into(), "keep me".into())])
+        );
+    }
+}
+
+mod when_the_vault_has_no_metadata {
+    use super::*;
+
+    #[tokio::test]
+    async fn it_leaves_the_metadata_field_absent() {
+        let dir = tempdir().unwrap();
+        let owner = root(dir.path());
+        publish(
+            &owner,
+            vec![Operation::Set("/app/A".into(), "first".into())],
+        )
+        .await;
+
+        delete_secret_usecase(RawParams {
+            storage: Storage::file(&owner.vault_file),
+            token: owner.token.clone(),
+            sync: SyncOptions::new(owner.network.clone()),
+            path: "/app/A".into(),
+        })
+        .await
+        .unwrap();
+
+        let after: SignedVault = from_slice(&fs::read(&owner.vault_file).unwrap()).unwrap();
+        assert!(after.content.metadata.is_none());
+    }
+}
+
 #[tokio::test]
 async fn deletes_one_secret_and_leaves_the_vault_untouched_for_an_ambiguous_path() {
     let dir = tempdir().unwrap();
