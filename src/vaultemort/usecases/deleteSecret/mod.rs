@@ -4,7 +4,7 @@ mod validator;
 use crate::{
     Storage, SyncOptions,
     repositories::{
-        member, secret,
+        member, metadata, secret,
         vault::{self, Vault},
     },
     utils::vault as vault_utils,
@@ -22,9 +22,13 @@ pub use validator::RawParams;
 mod tests {
     use super::*;
     use crate::test_support::*;
-    use crate::{SignedVault, usecases::publish_vault::Operation, utils::storage};
+    use crate::{
+        SignedVault,
+        usecases::{list_metadata, publish_vault::Operation},
+        utils::storage,
+    };
     use serde_json::from_slice;
-    use std::{fs, time::Duration};
+    use std::{collections::BTreeMap, fs, time::Duration};
     use tempfile::tempdir;
 
     mod usecase;

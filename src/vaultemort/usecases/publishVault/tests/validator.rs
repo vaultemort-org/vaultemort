@@ -65,6 +65,22 @@ mod when_validating_a_batch {
                 Operation::RemoveMember("app".into(), valid_id),
                 ParamError::InvalidPath,
             ),
+            (
+                Operation::SetMetadata("invalid key".into(), "value".into()),
+                ParamError::InvalidMetadataKey,
+            ),
+            (
+                Operation::SetMetadata("secret:/app/KEY::note".into(), "value".into()),
+                ParamError::InvalidMetadataKey,
+            ),
+            (
+                Operation::SetMetadata("secret:/app/KEY:note".into(), "   ".into()),
+                ParamError::InvalidMetadataValue,
+            ),
+            (
+                Operation::RemoveMetadata("".into()),
+                ParamError::InvalidMetadataKey,
+            ),
         ] {
             assert_eq!(rejection(parse_params(batch(operation)).await), error);
         }

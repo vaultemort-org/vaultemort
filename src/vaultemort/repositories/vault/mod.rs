@@ -11,7 +11,6 @@ use crate::{
     },
 };
 use anyhow::{Context, Result, ensure};
-use iroh::EndpointId;
 use iroh_blobs::Hash;
 use serde::Deserialize;
 use std::{collections::BTreeMap, sync::Arc};
@@ -32,7 +31,7 @@ pub(crate) struct Vault {
     pub(super) member: Member,
     pub(super) content: VaultContent,
     pub(super) staged_secrets: BTreeMap<String, Vec<u8>>,
-    pub(super) staged_labels: Option<BTreeMap<EndpointId, String>>,
+    pub(super) staged_metadata: Option<BTreeMap<String, String>>,
 }
 
 pub(crate) struct SignedDraft {
@@ -112,6 +111,7 @@ mod tests {
     use crate::test_support::{enroll, new_signer, publish as publish_ops, read, root};
     use crate::usecases::{publish_vault::Operation, remove_admin};
     use crate::utils::encryption;
+    use iroh::EndpointId;
     use main::{publish, sign};
     use std::collections::BTreeSet;
     use std::fs;

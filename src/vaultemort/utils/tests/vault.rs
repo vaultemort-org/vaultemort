@@ -2,7 +2,7 @@ use crate::utils::{
     encryption, identity,
     vault::{
         self, decrypt_secrets_with_changed_readers, encrypt_and_sign, is_clock_behind,
-        is_directory_path, is_secret_path,
+        is_directory_path, is_metadata_key, is_metadata_value, is_secret_path,
     },
 };
 use iroh::SecretKey;
@@ -22,6 +22,39 @@ fn accepts_valid_secret_paths_and_directory_paths() {
     for invalid in ["", "app/", "/app", "/app//", "/../"] {
         assert!(!is_directory_path(invalid));
     }
+}
+
+#[test]
+fn validates_metadata_keys_and_values() {
+    let max_key = "a".repeat(512);
+    for valid in [
+        "member:abc123:label",
+        "secret:/app/DB:note",
+        "secret:/app/DB:rotation",
+        "secret:/app/DB:tag:prod",
+        max_key.as_str(),
+    ] {
+        assert!(is_metadata_key(valid));
+    }
+
+    let too_long_key = "a".repeat(513);
+    for invalid in [
+        "",
+        ":leading",
+        "trailing:",
+        "secret:/app/DB::note",
+        "secret:/app/DB:has space",
+        "secret:/app/DB:new\nline",
+        too_long_key.as_str(),
+    ] {
+        assert!(!is_metadata_key(invalid));
+    }
+
+    assert!(is_metadata_value("note"));
+    assert!(is_metadata_value(&"x".repeat(16_384)));
+    assert!(!is_metadata_value(""));
+    assert!(!is_metadata_value("   \n\t "));
+    assert!(!is_metadata_value(&"x".repeat(16_385)));
 }
 
 #[test]

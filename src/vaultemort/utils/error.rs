@@ -4,8 +4,10 @@ use thiserror::Error;
 pub enum Rejection {
     #[error("invalid node ID")]
     InvalidId,
-    #[error("label must be non-empty and at most 80 characters")]
-    InvalidLabel,
+    #[error("metadata key must be 1-512 printable ASCII bytes in non-empty ':'-separated segments")]
+    InvalidMetadataKey,
+    #[error("metadata value must not be blank and must be at most 16384 bytes")]
+    InvalidMetadataValue,
     #[error("a token must be <root_id>[.<peer_id>...].<mesh_topic_id>.<secret_key>")]
     InvalidToken,
     #[error("the signer is not authorized for this change")]

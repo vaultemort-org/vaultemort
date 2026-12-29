@@ -2,7 +2,7 @@ mod main;
 mod validator;
 
 use crate::repositories::{
-    label, member,
+    member, metadata,
     vault::{self, Vault},
 };
 use crate::{Storage, SyncOptions};
@@ -12,7 +12,7 @@ use validator::parse_params;
 
 pub use crate::utils::error::{Rejection as ParamError, UsecaseError};
 pub type UsecaseResult = crate::utils::error::UsecaseResult<BTreeMap<String, String>>;
-pub use main::list_labels_usecase;
+pub use main::list_metadata_usecase;
 pub use validator::RawParams;
 
 #[cfg(test)]
