@@ -1,5 +1,6 @@
 use crate::{MeshTopic, utils::identity};
 use anyhow::Result;
+
 #[cfg(target_arch = "wasm32")]
 use anyhow::ensure;
 use iroh::{
@@ -14,6 +15,7 @@ use iroh_blobs::{
     store::mem::MemStore,
 };
 use iroh_gossip::{Event as GossipEvent, Gossip, GossipReceiver, GossipSender};
+
 #[cfg(not(target_arch = "wasm32"))]
 use iroh_mdns_address_lookup::{DiscoveryEvent, MdnsAddressLookup};
 use n0_future::{
@@ -22,6 +24,7 @@ use n0_future::{
     task::{self, JoinHandle},
     time::{self, Instant, SystemTime},
 };
+
 #[cfg(not(target_arch = "wasm32"))]
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::{
@@ -31,6 +34,7 @@ use std::{
     sync::{Arc, Mutex as StdMutex},
     time::Duration,
 };
+
 #[cfg(not(target_arch = "wasm32"))]
 use tokio::net::UdpSocket;
 use tokio::sync::{mpsc, watch};
@@ -38,8 +42,10 @@ use tokio_util::sync::CancellationToken;
 
 #[cfg(not(target_arch = "wasm32"))]
 const PROBE_REQUEST_PREFIX: &[u8] = b"vaultemort:probe:v1:";
+
 #[cfg(not(target_arch = "wasm32"))]
 const PROBE_RESPONSE_PREFIX: &[u8] = b"vaultemort:peer:v1:";
+
 #[cfg(not(target_arch = "wasm32"))]
 const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
 pub const DEFAULT_PROBE_PORT: u16 = 11204;
