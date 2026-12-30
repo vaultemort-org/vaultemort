@@ -19,6 +19,7 @@ use iroh_blobs::Hash;
 use n0_future::{StreamExt, task::JoinSet, time};
 use std::{collections::HashSet, sync::Arc, time::Duration};
 use sync::{check_selected, publish_newer_local_vault};
+
 #[cfg(not(target_arch = "wasm32"))]
 use tokio::sync::mpsc;
 use tokio::sync::watch;
@@ -98,6 +99,7 @@ mod tests {
     use std::fs;
 
     mod broadcast;
+
     #[cfg(any(target_os = "linux", target_os = "android"))]
     mod open_agent;
     mod publish_newer_local_vault;

@@ -9,6 +9,7 @@ use crate::{
         vault,
     },
 };
+
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{
     repositories::application::{Application, supervise},
@@ -16,6 +17,7 @@ use crate::{
 };
 use anyhow::Result;
 use std::{ffi::OsString, time::Duration};
+
 #[cfg(not(target_arch = "wasm32"))]
 use tokio::join;
 use tokio::sync::watch;

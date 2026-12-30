@@ -4,15 +4,19 @@ mod main;
 use super::vault;
 use super::vault::Vault;
 use crate::utils::{encryption, error::Rejection, identity, vault as vault_utils};
+
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{Member, Storage};
+
 #[cfg(not(target_arch = "wasm32"))]
 use anyhow::Context;
 use anyhow::{Result, ensure};
 use iroh::SecretKey;
+
 #[cfg(not(target_arch = "wasm32"))]
 use iroh_blobs::Hash;
 use std::collections::BTreeMap;
+
 #[cfg(not(target_arch = "wasm32"))]
 use std::{ffi::OsString, os::unix::ffi::OsStringExt};
 

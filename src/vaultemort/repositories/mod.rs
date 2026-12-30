@@ -1,4 +1,5 @@
 pub(crate) mod admin;
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod application;
 pub(crate) mod member;
