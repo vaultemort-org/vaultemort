@@ -17,7 +17,7 @@ async fn validates_the_token_before_opening_the_snapshot_for_listing() {
 
     let root_id = identity::id(&identity::parse_token(root.token.as_deref()).unwrap()).to_string();
     publish(&root, vec![]).await;
-    let vault = parse_params(request(root.token.clone())).await.unwrap();
-    let admins = admin::list(&vault);
+    let params = parse_params(request(root.token.clone())).await.unwrap();
+    let admins = admin::list(&params.vault);
     assert!(admins.contains(&root_id));
 }
