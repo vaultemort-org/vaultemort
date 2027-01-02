@@ -1,4 +1,6 @@
-use crate::arguments::{Cli, Command, network_config, publish_operations_in_argument_order};
+use crate::arguments::{
+    Cli, Command, RunMode, network_config, publish_operations_in_argument_order,
+};
 use clap::{CommandFactory, Parser};
 use std::time::Duration;
 use vaultemort::{Storage, usecases::publish_vault::Operation};
@@ -160,4 +162,72 @@ fn rejects_remote_ambiguous_and_unknown_storage_locations() {
 
         assert!(result.is_err(), "accepted {uri}");
     }
+}
+
+#[test]
+fn parses_run_sync_modes() {
+    let default_run =
+        Cli::try_parse_from(["vaultemort", "run", "/app/", "--", "./my-app"]).unwrap();
+    assert!(matches!(
+        default_run.command,
+        Some(Command::Run {
+            mode: RunMode::Live,
+            interval: None,
+            path,
+            command,
+        }) if path == "/app/" && command == ["./my-app"]
+    ));
+
+    let interval_run = Cli::try_parse_from([
+        "vaultemort",
+        "run",
+        "--sync",
+        "interval",
+        "--interval",
+        "2m",
+        "/app/",
+        "--",
+        "./my-app",
+        "--port",
+        "8080",
+    ])
+    .unwrap();
+    assert!(matches!(
+        interval_run.command,
+        Some(Command::Run {
+            mode: RunMode::Interval,
+            interval: Some(d),
+            path,
+            command,
+        }) if d == Duration::from_secs(120)
+            && path == "/app/"
+            && command == ["./my-app", "--port", "8080"]
+    ));
+
+    let local_run = Cli::try_parse_from([
+        "vaultemort",
+        "run",
+        "--sync",
+        "local",
+        "/app/",
+        "--",
+        "./my-app",
+    ])
+    .unwrap();
+    assert!(matches!(
+        local_run.command,
+        Some(Command::Run {
+            mode: RunMode::Local,
+            interval: None,
+            path,
+            command,
+        }) if path == "/app/" && command == ["./my-app"]
+    ));
+
+    assert!(Cli::try_parse_from(["vaultemort", "run", "/app/"]).is_err());
+}
+
+#[test]
+fn rejects_application_args_on_agent() {
+    assert!(Cli::try_parse_from(["vaultemort", "agent", "/app/", "--", "./my-app"]).is_err());
 }

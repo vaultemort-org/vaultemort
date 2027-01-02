@@ -2,7 +2,7 @@ mod arguments;
 #[path = "main.rs"]
 mod cli;
 
-use arguments::{Cli, Command, network_config};
+use arguments::{Cli, Command, RunMode, network_config};
 use clap::{
     ArgAction, ArgMatches, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum,
 };
@@ -36,7 +36,7 @@ use vaultemort::{
         publish_vault::{Operation, RawParams as PublishVault, publish_vault_usecase},
         remove_admin::{RawParams as RemoveAdmin, remove_admin_usecase},
         remove_member::{RawParams as RemoveMember, remove_member_usecase},
-        run_application::{RawParams as RunApplication, run_application_usecase},
+        run_application::{ParamError, RawParams as RunApplication, run_application_usecase},
         start_agent::{
             AgentEvent, RawParams as StartAgent, RelayMode, SyncMode, start_agent_usecase,
         },

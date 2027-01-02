@@ -118,35 +118,68 @@ pub(super) async fn run(stop: &CancellationToken) -> UsecaseResult<i32> {
         }
 
         Command::Run {
-            path,
-            shell_command,
-        } => {
-            let status = run_application_usecase(RunApplication {
-                storage,
-                sync,
-                token,
-                path,
-                command: vec!["/bin/sh".into(), "-c".into(), shell_command.into()],
-            })
-            .await?;
-
-            return Ok(status);
-        }
-
-        Command::Agent {
             mode,
             interval,
             path,
             command,
         } => {
+            let status = match mode {
+                RunMode::Local => {
+                    if matches!(storage, Storage::Memory(_)) {
+                        return Err(UsecaseError::InvalidParams(ParamError::LocalMemoryStorage));
+                    }
+
+                    if interval.is_some() {
+                        return Err(UsecaseError::InvalidParams(ParamError::UnexpectedInterval));
+                    }
+
+                    run_application_usecase(RunApplication {
+                        storage,
+                        sync,
+                        token,
+                        path,
+                        command,
+                    })
+                    .await?
+                }
+                RunMode::Live => {
+                    start_agent_usecase(StartAgent {
+                        storage,
+                        sync,
+                        token,
+                        interval,
+                        mode: SyncMode::Live,
+                        path: Some(path),
+                        command,
+                    })
+                    .await?
+                }
+                RunMode::Interval => {
+                    start_agent_usecase(StartAgent {
+                        storage,
+                        sync,
+                        token,
+                        interval,
+                        mode: SyncMode::Interval,
+                        path: Some(path),
+                        command,
+                    })
+                    .await?
+                }
+            };
+
+            return Ok(status);
+        }
+
+        Command::Agent { mode, interval } => {
             let status = start_agent_usecase(StartAgent {
                 storage,
                 sync,
                 token,
                 interval,
                 mode: mode.into(),
-                path,
-                command,
+                path: None,
+                command: Vec::new(),
             })
             .await?;
 

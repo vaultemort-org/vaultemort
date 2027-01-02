@@ -18,7 +18,7 @@ EXAMPLES:
   VAULTEMORT_TOKEN=<ADMIN_TOKEN> vaultemort generate-member-id --add-to /app/
 
   # 3. Member: sync live and supervise an application (restarts when secrets change)
-  VAULTEMORT_TOKEN=<MEMBER_TOKEN> vaultemort agent /app/ -- ./my-app
+  VAULTEMORT_TOKEN=<MEMBER_TOKEN> vaultemort run /app/ -- ./my-app
 
   # 4. CI / GitHub Actions: read a secret without saving a replica
   VAULTEMORT_TOKEN=<MEMBER_TOKEN> vaultemort --uri memory:// get --peers <SEED_ID> /app/DB_URL";
@@ -118,17 +118,34 @@ Examples:
         path: String,
     },
 
-    /// Run a shell command with readable secrets as env vars, restarting on local changes.
-    #[command(after_help = "Example:\n  vaultemort run /app/ 'exec ./my-app'")]
-    Run { path: String, shell_command: String },
+    /// Supervise an application with readable secrets as env vars, restarting on changes.
+    #[command(after_help = "\
+Examples:
+  vaultemort run /app/ -- ./my-app
+  vaultemort run --sync interval --interval 5m /app/ -- ./my-app
+  vaultemort run --sync local /app/ -- ./my-app
+  vaultemort run --peers 10.0.0.5,10.0.0.6 /app/ -- ./my-app")]
+    Run {
+        #[arg(
+            long = "sync",
+            value_enum,
+            env = "VAULTEMORT_SYNC",
+            default_value = "live"
+        )]
+        mode: RunMode,
+        #[arg(long, env = "VAULTEMORT_INTERVAL", value_parser = parse_duration)]
+        interval: Option<Duration>,
+        path: String,
+        #[arg(last = true, required = true)]
+        command: Vec<OsString>,
+    },
 
-    /// Synchronize the replica over Iroh; optionally supervise an application after peer sync.
+    /// Synchronize the replica over Iroh without supervising an application.
     #[command(after_help = "\
 Examples:
   vaultemort agent
-  vaultemort agent /app/ -- ./my-app
-  vaultemort agent --sync interval --interval 5m /app/ -- ./my-app
-  vaultemort agent --peers 10.0.0.5,10.0.0.6 /app/ -- ./my-app")]
+  vaultemort agent --sync interval --interval 5m
+  vaultemort agent --peers 10.0.0.5,10.0.0.6")]
     Agent {
         #[arg(
             long = "sync",
@@ -139,9 +156,6 @@ Examples:
         mode: Mode,
         #[arg(long, env = "VAULTEMORT_INTERVAL", value_parser = parse_duration)]
         interval: Option<Duration>,
-        path: Option<String>,
-        #[arg(last = true)]
-        command: Vec<OsString>,
     },
 
     /// Synchronize the local replica once with a peer and exit.
@@ -165,6 +179,13 @@ impl From<Mode> for SyncMode {
             Mode::Interval => SyncMode::Interval,
         }
     }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub(super) enum RunMode {
+    Live,
+    Interval,
+    Local,
 }
 
 #[derive(Args)]

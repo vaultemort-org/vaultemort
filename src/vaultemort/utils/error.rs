@@ -18,6 +18,8 @@ pub enum Rejection {
     MissingVault,
     #[error("in-memory storage requires peer confirmation; --no-confirm is not supported")]
     MemoryConfirmation,
+    #[error("local synchronization requires a file replica; memory:// is not supported")]
+    LocalMemoryStorage,
     #[error("this secret does not exist or is not readable with this identity")]
     UnreadableSecret,
     #[error("the local clock is behind the accepted version")]
