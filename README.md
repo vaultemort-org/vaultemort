@@ -86,10 +86,10 @@ export VAULTEMORT_URI="./vault/vaultemort.json"
 
 # 1. Sync live over Iroh and supervise an app (injects /app/* as env vars;
 #    restarts only when effective readable secrets change)
-vaultemort agent /app/ -- ./my-app
+vaultemort run /app/ -- ./my-app
 
 # Or sync on a fixed interval instead of staying connected
-vaultemort agent --sync interval --interval 5m /app/ -- ./my-app
+vaultemort run --sync interval --interval 5m /app/ -- ./my-app
 
 # Or sync the local replica without running an app
 # (prints its node id and vault id, then each peer it synced with)
@@ -105,6 +105,7 @@ vaultemort --uri memory:// get --peers <SEED_ID> /app/DB_URL
 vaultemort sync --peers <SEED_ID>
 vaultemort get /app/DB_URL
 
-# 3. Run a shell command against an already-synced local replica (watches local changes)
-vaultemort run /app/ 'exec ./my-app'
+# 3. Supervise an app against a local replica kept in sync by a separate `vaultemort agent`
+#    (no mesh sync; restarts on local file changes)
+vaultemort run --sync local /app/ -- ./my-app
 ```

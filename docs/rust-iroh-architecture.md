@@ -191,7 +191,7 @@ This is equivalent to `publish --no-confirm --delete /app/OLD_SECRET`.
 | `secrets` | `vaultemort secrets` | List readable secret paths from the accepted local vault without decrypting values. |
 | `get` | `vaultemort get /app/TOKEN` | Decrypt a secret from the accepted local vault and write it to stdout. |
 | `get --sync` | `vaultemort get --sync --peers <SEED_ID> /app/TOKEN` | Synchronize the local replica once with a peer, then read the secret. |
-| `run` | `vaultemort run /app/ 'node server.js'` | Preserve existing behavior: export readable secrets and restart when effective values change; synchronization runs separately. |
+| `run` | `vaultemort run /app/ -- node server.js` | Sync over the mesh by default (`--sync live`, `--sync interval`, or `--sync local` for local-file-only watching), export readable secrets, and restart when effective values change. |
 
 Pipe a secret into another command's stdin:
 
@@ -216,9 +216,11 @@ vaultemort agent --sync interval --interval 5m
 Synchronize and manage an application using readable secrets beneath a path:
 
 ```bash
-vaultemort agent --sync live /app/ -- node server.js
+vaultemort run --sync live /app/ -- node server.js
 
-vaultemort agent --sync interval --interval 5m /app/ -- node server.js
+vaultemort run --sync interval --interval 5m /app/ -- node server.js
+
+vaultemort run --sync local /app/ -- node server.js
 ```
 
 The agent validates and atomically activates acceptable newer vaults. It restarts
@@ -619,9 +621,11 @@ freshness when newer peers are unreachable.
 Illustrative CLI:
 
 ```bash
-vaultemort agent --sync live /app/ -- node server.js
+vaultemort run --sync live /app/ -- node server.js
 
-vaultemort agent --sync interval --interval 5m /app/ -- node server.js
+vaultemort run --sync interval --interval 5m /app/ -- node server.js
+
+vaultemort run --sync local /app/ -- node server.js
 ```
 
 Final flag placement may change to preserve CLI compatibility.

@@ -85,7 +85,12 @@ fn mixed_publish_flags_preserve_order_and_get_preserves_bytes() {
         &root,
         &[
             "run",
+            "--sync",
+            "local",
             "/app/",
+            "--",
+            "/bin/sh",
+            "-c",
             "test -z \"${VAULTEMORT_TOKEN:-}\" && exit 17",
         ],
     );
@@ -202,6 +207,21 @@ fn invalid_schedule_is_a_parameter_error_and_shutdown_preserves_the_shell_exit_s
         &["agent", "--sync", "live", "--interval", "10s"],
     );
     assert_eq!(invalid.status.code(), Some(2));
+    let invalid_local = cli(
+        dir,
+        &root,
+        &[
+            "run",
+            "--sync",
+            "local",
+            "--interval",
+            "10s",
+            "/app/",
+            "--",
+            "true",
+        ],
+    );
+    assert_eq!(invalid_local.status.code(), Some(2));
     success(cli(dir, &root, &["publish", "--no-confirm"]));
     let mut child = Command::new(env!("CARGO_BIN_EXE_vaultemort"))
         .envs(&root)
@@ -210,7 +230,12 @@ fn invalid_schedule_is_a_parameter_error_and_shutdown_preserves_the_shell_exit_s
             "--uri",
             "vaultemort.json",
             "run",
+            "--sync",
+            "local",
             "/",
+            "--",
+            "/bin/sh",
+            "-c",
             "echo ready > ready; exec sleep 60",
         ])
         .spawn()
@@ -349,6 +374,106 @@ fn agent_reports_its_identity_and_get_syncs_before_reading() {
 }
 
 #[test]
+fn run_syncs_over_the_mesh_by_default_and_passes_secrets_to_the_application() {
+    use std::{
+        io::{BufRead, BufReader},
+        net::UdpSocket,
+        process::Stdio,
+        sync::mpsc,
+        thread,
+        time::Duration,
+    };
+
+    let dir = tempdir().unwrap();
+    let seed_dir = dir.path().join("seed");
+    let app_dir = dir.path().join("app");
+    let offline = isolated_network();
+    let mut root = identity(cli(&seed_dir, &offline, &["generate-admin"]));
+    root.extend(offline.clone());
+    let mut worker = identity(cli(&seed_dir, &root, &["generate-member-id"]));
+    worker.extend(offline);
+    success(cli(
+        &seed_dir,
+        &root,
+        &[
+            "publish",
+            "--no-confirm",
+            "--set",
+            "/app/KEY",
+            "from-mesh",
+            "--add-member",
+            "/app/",
+            &worker["ID"],
+        ],
+    ));
+
+    let port = UdpSocket::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let bind = format!("127.0.0.1:{port}");
+    let mut agent = Command::new(env!("CARGO_BIN_EXE_vaultemort"))
+        .envs(&root)
+        .arg("--uri")
+        .arg(seed_dir.join("vaultemort.json"))
+        .args(["--bind", &bind, "agent"])
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (send_line, agent_lines) = mpsc::channel();
+    let agent_stderr = BufReader::new(agent.stderr.take().unwrap());
+    thread::spawn(move || {
+        for line in agent_stderr.lines().map_while(Result::ok) {
+            let _ = send_line.send(line);
+        }
+    });
+    assert!(
+        agent_lines
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap()
+            .starts_with("id: ")
+    );
+
+    let seed_peer = format!("{}@{bind}", root["ID"]);
+    let output = cli(
+        &app_dir,
+        &worker,
+        &[
+            "--peers",
+            &seed_peer,
+            "run",
+            "/app/",
+            "--",
+            "/bin/sh",
+            "-c",
+            "printf %s \"$KEY\"",
+        ],
+    );
+    let exited = cli(
+        &app_dir,
+        &worker,
+        &[
+            "--peers", &seed_peer, "run", "/app/", "--", "/bin/sh", "-c", "exit 17",
+        ],
+    );
+    agent.kill().unwrap();
+    agent.wait().unwrap();
+
+    assert_eq!(success(output), "from-mesh");
+    assert_eq!(exited.status.code(), Some(17));
+
+    let mut local_env = worker;
+    local_env.insert("VAULTEMORT_SYNC".to_owned(), "local".to_owned());
+    let local_output = cli(
+        &app_dir,
+        &local_env,
+        &["run", "/app/", "--", "/bin/sh", "-c", "printf %s \"$KEY\""],
+    );
+    assert_eq!(success(local_output), "from-mesh");
+}
+
+#[test]
 fn get_sync_interrupted_by_a_signal_does_not_read_the_local_snapshot() {
     let dir = tempdir().unwrap();
     let dir = dir.path();
@@ -474,6 +599,10 @@ fn memory_commands_require_an_existing_peer_but_identity_generation_stays_local(
     let unconfirmed = memory(&root, &["publish", "--no-confirm"]);
     assert_eq!(unconfirmed.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&unconfirmed.stderr).contains("--no-confirm"));
+
+    let local_memory = memory(&root, &["run", "--sync", "local", "/app/", "--", "true"]);
+    assert_eq!(local_memory.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&local_memory.stderr).contains("memory://"));
 
     for command in ["publish", "agent", "sync"] {
         let offline = memory(&root, &[command]);
